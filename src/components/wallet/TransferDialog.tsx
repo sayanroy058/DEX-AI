@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { wallet, useWallet, WALLETS, shortAddress, getConnectedProvider } from "@/lib/useWallet";
 import { requestWithdrawal } from "@/lib/authApi";
-import { depositUsdc, isDexVaultConfigured } from "@/lib/contracts/dexVault";
+import { depositToken, isDexVaultConfigured, USDC_ADDRESS, USDC_DECIMALS, USDT_ADDRESS, USDT_DECIMALS } from "@/lib/contracts/dexVault";
 import { DEPOSIT_ASSETS, chainsFor, isDepositAllowed, isDepositLive } from "@/lib/depositAssets";
 import { ArrowDownToLine, ArrowUpFromLine, Wallet as WalletIcon } from "lucide-react";
 import { toast } from "sonner";
@@ -23,8 +23,8 @@ const WITHDRAW_DECIMALS: Record<string, number> = { USDC: 6 };
 // explicit without touching the underlying Chain value itself (still just
 // "AVAX" everywhere else: depositAssets.ts, isDepositLive, etc.).
 const CHAIN_DISPLAY_LABEL: Record<string, string> = { AVAX: "AVAX (Fuji Testnet)" };
-// USDC on AVAX is the only (asset, chain) pair with a working contract/
-// listener today (see depositAssets.ts's isDepositLive) — default both
+// USDC on AVAX is one of the (now two, with USDT) real working (asset,
+// chain) pairs today (see depositAssets.ts's isDepositLive) — default both
 // selectors to it, so the dialog opens ready to submit rather than on a
 // combination that immediately errors.
 const DEFAULT_DEPOSIT_ASSET = "USDC";
@@ -88,17 +88,27 @@ export function TransferDialog({
         // too in case state gets out of sync.
         return toast.error(`${asset} cannot be deposited on ${network}`);
       } else if (isDepositLive(asset, network)) {
-        // The one real combination: USDC on Avalanche, via the deployed
-        // DexVault contract (see depositAssets.ts's isDepositLive).
+        // The real combinations: USDC/USDT on Avalanche, via the deployed
+        // DexVault contract (see depositAssets.ts's isDepositLive) — each
+        // registered on-chain via its own setSupportedToken call.
         if (!isDexVaultConfigured()) return toast.error("DexVault contract is not configured yet");
         const provider = getConnectedProvider();
         if (!provider) return toast.error("Connect a wallet first");
 
-        const txHash = await depositUsdc(provider, w.address as Address, amount);
+        const tokenAddress = asset === "USDT" ? USDT_ADDRESS : USDC_ADDRESS;
+        const tokenDecimals = asset === "USDT" ? USDT_DECIMALS : USDC_DECIMALS;
+        if (!tokenAddress) return toast.error(`${asset} contract address is not configured yet`);
 
-        wallet.deposit(asset, amt);
+        const txHash = await depositToken(provider, w.address as Address, tokenAddress, tokenDecimals, amount);
+
+        // The on-chain transaction only emits a deposit event; the backend
+        // listener credits the server-side Spot balance asynchronously. Pull
+        // that authoritative balance after confirmation so the wallet updates
+        // as soon as the listener has indexed the event (rather than waiting
+        // for the background balance poll).
+        await wallet.refreshBalances();
         toast.success("Deposit confirmed on-chain", {
-          description: `${amt} USDC sent to treasury`,
+          description: `${amt} ${asset} sent to treasury`,
           action: {
             label: "View on Snowtrace",
             onClick: () => window.open(`${SNOWTRACE_TX_URL}${txHash}`, "_blank"),
@@ -106,13 +116,13 @@ export function TransferDialog({
         });
       } else {
         // Allowed by the product allowlist, but no contract/listener exists
-        // for this exact (asset, chain) pair yet — including BI2XUSD/BI2X/
-        // USDT on Avalanche itself, since DexVault only has a depositToken
-        // path for USDC today (see isDepositLive's doc comment). Say so
-        // rather than pretending to submit a deposit nothing on the backend
-        // will ever see or credit.
+        // for this exact (asset, chain) pair yet — including BI2XUSD/BI2X on
+        // Avalanche itself (see isDepositLive's doc comment; only
+        // USDC/USDT on Avalanche are real today). Say so rather than
+        // pretending to submit a deposit nothing on the backend will ever
+        // see or credit.
         return toast.error(`${asset} deposits on ${network} are coming soon`, {
-          description: "This combination is on the roadmap but isn't live yet — use USDC on Avalanche Fuji Testnet for now.",
+          description: "This combination is on the roadmap but isn't live yet — use USDC or USDT on Avalanche Fuji Testnet for now.",
         });
       }
 
@@ -234,8 +244,8 @@ export function TransferDialog({
             <TabsContent value="deposit" className="m-0 space-y-2">
               <p className="text-[10px] text-muted-foreground">
                 {isDepositLive(asset, network)
-                  ? "Your wallet will ask to approve USDC, then confirm the deposit. Funds are forwarded to treasury on-chain."
-                  : `${asset} deposits on ${CHAIN_DISPLAY_LABEL[network] ?? network} are coming soon — not live yet. Use USDC on Avalanche Fuji Testnet for now.`}
+                  ? `Your wallet will ask to approve ${asset}, then confirm the deposit. Funds are forwarded to treasury on-chain.`
+                  : `${asset} deposits on ${CHAIN_DISPLAY_LABEL[network] ?? network} are coming soon — not live yet. Use USDC or USDT on Avalanche Fuji Testnet for now.`}
               </p>
             </TabsContent>
 

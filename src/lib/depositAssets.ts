@@ -36,18 +36,20 @@ export function isDepositAllowed(asset: string, chain: string): boolean {
 // isDepositLive: of the allowed (asset, chain) combinations above, which one
 // this build can actually submit a real on-chain deposit for right now.
 //
-// Only ONE combination is real: USDC on Avalanche, via the deployed
-// DexVault contract + Dex-Backend's chain.Listener (see internal/chain).
-// Every other allowed combination — including BI2XUSD/BI2X/USDT on Avalanche
-// itself — has no deployed contract or listener behind it yet: DexVault
-// only exposes depositToken for USDC, and nothing watches for any other
-// asset's Deposit event on any chain. So "the chain is Avalanche" alone
-// does NOT make a combination live; only this exact pair does.
+// USDC and USDT on Avalanche are both real: the deployed DexVault contract
+// has both token addresses registered via its owner-only setSupportedToken
+// call (confirmed directly on-chain via supportedTokens(address) — see
+// dex-contracts/scripts/registerDepositTokens.js, which performed that
+// registration), and Dex-Backend's chain.Listener reads the real deposited
+// token from each Deposit event instead of hardcoding one (see its
+// DepositTokenLabels). Every other allowed combination — including
+// BI2XUSD/BI2X on Avalanche itself — has no deployed contract/listener
+// path behind it yet.
 //
-// Keeping this as a single pair-level check (not a per-chain flag) means
-// turning on the next real combination later — say BI2XUSD on Avalanche,
-// once a BI2XUSD-specific vault path exists — is adding one line here, not
+// Keeping this as a pair-level check (not a per-chain flag) means turning
+// on the next real combination later — say BI2XUSD on Avalanche, once a
+// BI2XUSD-specific vault path exists — is adding one line here, not
 // restructuring this function's shape.
 export function isDepositLive(asset: string, chain: string): boolean {
-  return asset === "USDC" && chain === "AVAX";
+  return (asset === "USDC" || asset === "USDT") && chain === "AVAX";
 }

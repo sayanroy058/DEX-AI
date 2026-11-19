@@ -5,8 +5,13 @@ export const FUJI_CHAIN_ID = Number(import.meta.env.VITE_FUJI_CHAIN_ID ?? 43113)
 export const FUJI_RPC_URL = import.meta.env.VITE_FUJI_RPC_URL || "https://api.avax-test.network/ext/bc/C/rpc";
 export const DEX_VAULT_ADDRESS = (import.meta.env.VITE_DEXVAULT_ADDRESS || "") as Address;
 export const USDC_ADDRESS = (import.meta.env.VITE_USDC_ADDRESS ||
-  "0x5425890298aed601595a70AB815c96711a31Bc65") as Address;
+  "0x713c0F81307Ad520f5712Bf23D3cb07AC79c599A") as Address;
 export const USDC_DECIMALS = 6;
+// USDT_ADDRESS is empty (not "") until configured — isDepositLive/the
+// deposit form should treat an unset address as "not available", not fall
+// back to some default contract no one confirmed exists.
+export const USDT_ADDRESS = (import.meta.env.VITE_USDT_ADDRESS || "") as Address;
+export const USDT_DECIMALS = 6;
 
 const fujiChain = {
   id: FUJI_CHAIN_ID,
@@ -31,6 +36,7 @@ export const DEX_VAULT_ABI = [
     name: "Deposit",
     inputs: [
       { name: "user", type: "address", indexed: true },
+      { name: "token", type: "address", indexed: true },
       { name: "amount", type: "uint256", indexed: false },
       { name: "timestamp", type: "uint256", indexed: false },
     ],
@@ -124,14 +130,22 @@ async function ensureFujiChain(provider: Eip1193Provider) {
 }
 
 /**
- * Approves (if needed) then calls depositToken on DexVault. Returns the deposit tx hash.
+ * Approves (if needed) then calls depositToken on DexVault for an arbitrary
+ * ERC20 (tokenAddress) — DexVault.depositToken itself is generic (works for
+ * any token the owner has registered via setSupportedToken; see
+ * dex-contracts/contracts/DexVault.sol), this was previously hardcoded to
+ * USDC_ADDRESS throughout under the name depositUsdc. Returns the deposit
+ * tx hash. Throws (surfacing the contract's own "token not supported"
+ * revert reason) if tokenAddress hasn't actually been registered on-chain —
+ * this function has no way to know that in advance, it just submits.
  */
-export async function depositUsdc(provider: Eip1193Provider, userAddress: Address, amount: string) {
+export async function depositToken(provider: Eip1193Provider, userAddress: Address, tokenAddress: Address, decimals: number, amount: string) {
   if (!DEX_VAULT_ADDRESS) throw new Error("DexVault contract address is not configured");
+  if (!tokenAddress) throw new Error("Token address is not configured");
 
   await ensureFujiChain(provider);
 
-  const amountRaw = parseUnits(amount, USDC_DECIMALS);
+  const amountRaw = parseUnits(amount, decimals);
   const pc = publicClient();
   const wc = walletClient(provider, userAddress);
 
@@ -154,7 +168,7 @@ export async function depositUsdc(provider: Eip1193Provider, userAddress: Addres
   // optional for this overload, even though it's never actually needed for
   // a plain read call.
   const allowance = await pc.readContract({
-    address: USDC_ADDRESS,
+    address: tokenAddress,
     abi: ERC20_ALLOWANCE_ABI,
     functionName: "allowance",
     args: [userAddress, DEX_VAULT_ADDRESS],
@@ -164,7 +178,7 @@ export async function depositUsdc(provider: Eip1193Provider, userAddress: Addres
 
   if (allowance < amountRaw) {
     const approveHash = await wc.writeContract({
-      address: USDC_ADDRESS,
+      address: tokenAddress,
       abi: ERC20_ABI,
       functionName: "approve",
       args: [DEX_VAULT_ADDRESS, amountRaw],
@@ -178,11 +192,16 @@ export async function depositUsdc(provider: Eip1193Provider, userAddress: Addres
     address: DEX_VAULT_ADDRESS,
     abi: DEX_VAULT_ABI,
     functionName: "depositToken",
-    args: [USDC_ADDRESS, amountRaw],
+    args: [tokenAddress, amountRaw],
     chain: fujiChain,
     account: userAddress,
   });
   await pc.waitForTransactionReceipt({ hash: depositHash });
 
   return depositHash;
+}
+
+/** @deprecated use depositToken(provider, userAddress, USDC_ADDRESS, USDC_DECIMALS, amount) directly — kept as a thin wrapper so existing call sites don't need to change. */
+export function depositUsdc(provider: Eip1193Provider, userAddress: Address, amount: string) {
+  return depositToken(provider, userAddress, USDC_ADDRESS, USDC_DECIMALS, amount);
 }
