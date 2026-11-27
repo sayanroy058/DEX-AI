@@ -33,16 +33,22 @@ export function readCandles(key: string): CachedBar[] | null {
     if (!raw) return null;
     const { savedAt, bars } = JSON.parse(raw) as { savedAt: number; bars: CachedBar[] };
     if (!Array.isArray(bars) || bars.length === 0 || Date.now() - savedAt > MAX_AGE_MS) return null;
-    memory.set(key, bars);
-    return bars;
+    const valid = normalizeCandles(bars);
+    if (valid.length === 0) {
+      localStorage.removeItem(PREFIX + key);
+      return null;
+    }
+    memory.set(key, valid);
+    return valid;
   } catch {
     return null;
   }
 }
 
 export function writeCandles(key: string, bars: CachedBar[]): void {
-  if (bars.length === 0) return;
-  const trimmed = bars.slice(-MAX_BARS);
+  const valid = normalizeCandles(bars);
+  if (valid.length === 0) return;
+  const trimmed = valid.slice(-MAX_BARS);
   memory.set(key, trimmed);
   try {
     localStorage.setItem(PREFIX + key, JSON.stringify({ savedAt: Date.now(), bars: trimmed }));
@@ -50,6 +56,22 @@ export function writeCandles(key: string, bars: CachedBar[]): void {
   } catch {
     // Storage full or blocked — the in-memory copy still serves this session.
   }
+}
+
+// Reject malformed/out-of-range bars and sort by timestamp before caching or
+// serving them. TradingView assumes ascending, unique bar times; a single
+// bogus daily timestamp can compress years of candles into unreadable marks.
+export function normalizeCandles<T extends CachedBar>(bars: T[]): T[] {
+  const byTime = new Map<number, T>();
+  for (const bar of bars) {
+    if (!Number.isFinite(bar.time) || bar.time <= 0 || bar.time > Date.now() + 86_400_000) continue;
+    if (![bar.open, bar.high, bar.low, bar.close].every(Number.isFinite)) continue;
+    if (bar.open <= 0 || bar.high <= 0 || bar.low <= 0 || bar.close <= 0) continue;
+    if (bar.high < Math.max(bar.open, bar.close, bar.low) || bar.low > Math.min(bar.open, bar.close, bar.high)) continue;
+    if (bar.volume !== undefined && (!Number.isFinite(bar.volume) || bar.volume < 0)) continue;
+    byTime.set(bar.time, bar);
+  }
+  return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
 function evictOld(): void {

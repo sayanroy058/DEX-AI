@@ -1,8 +1,10 @@
 import { Link, useNavigate } from "react-router-dom";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Zap, ArrowRight, TrendingUp, Layers, Bot, Shield, Globe, QrCode, Star, Download, Monitor, Laptop, Apple, Home, BarChart2, Wallet, Menu, X, KeyRound, Banknote, LineChart, Lock, Eye, ServerCog, Boxes, Building2 } from "lucide-react";
+import { Zap, ArrowRight, TrendingUp, Layers, Bot, Shield, Globe, QrCode, Star, Download, Monitor, Laptop, Apple, Home, BarChart2, Wallet, Repeat, User, Menu, X, KeyRound, Banknote, LineChart, Lock, Eye, ServerCog, Boxes, Building2 } from "lucide-react";
 import { WalletDialog } from "@/components/wallet/WalletDialog";
+import { SwapDialog } from "@/components/trade/SwapDialog";
+import { getWalletSourceLabel, shortAddress, useWallet } from "@/lib/useWallet";
 import appStoreImg from "@/assets/app-store.png";
 import playStoreImg from "@/assets/play-store.png";
 import linuxIconImg from "@/assets/linux-icon.png";
@@ -12,7 +14,9 @@ import logo from "@/assets/logo.png";
 
 export default function Landing() {
   const navigate = useNavigate();
+  const wallet = useWallet();
   const [walletOpen, setWalletOpen] = useState(false);
+  const [swapOpen, setSwapOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const sponsors = [
     { name: "Coinbase", logo: "https://logo.clearbit.com/coinbase.com" },
@@ -51,12 +55,41 @@ export default function Landing() {
         </nav>
 
         <div className="flex items-center gap-2">
+          {wallet.connected && (
+            <Button variant="ghost" size="icon" asChild className="hidden sm:inline-flex rounded-full" title="Portfolio">
+              <Link to="/portfolio"><Wallet className="h-4 w-4" /></Link>
+            </Button>
+          )}
+          {wallet.connected && (
+            <Button
+              variant="outline"
+              onClick={() => setSwapOpen(true)}
+              className="h-10 border-primary/30 bg-background/70 px-3 sm:px-5 text-primary hover:bg-primary/10 hover:text-primary"
+              title="Swap tokens"
+            >
+              <Repeat className="h-4 w-4 sm:mr-1.5" />
+              <span className="hidden sm:inline">Swap</span>
+            </Button>
+          )}
           <Button
             onClick={() => setWalletOpen(true)}
-            className="bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-600 hover:from-cyan-300 hover:via-blue-400 hover:to-purple-500 text-white font-semibold px-4 sm:px-6 h-10 rounded-lg shadow-lg shadow-blue-500/20 text-xs sm:text-sm"
+            className={wallet.connected
+              ? "h-10 max-w-[190px] sm:max-w-none rounded-lg border border-emerald-500/40 bg-emerald-500/5 px-3 sm:px-5 text-emerald-600 shadow-none hover:bg-emerald-500/10 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300 text-xs sm:text-sm"
+              : "bg-gradient-to-r from-cyan-400 via-blue-500 to-purple-600 hover:from-cyan-300 hover:via-blue-400 hover:to-purple-500 text-white font-semibold px-4 sm:px-6 h-10 rounded-lg shadow-lg shadow-blue-500/20 text-xs sm:text-sm"}
+            aria-label={wallet.connected ? `Connected wallet ${getWalletSourceLabel(wallet.walletId)} ${wallet.address ?? ""}` : "Connect wallet"}
           >
-            Connect
+            {wallet.connected ? (
+              <>
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+                <span className="truncate">{getWalletSourceLabel(wallet.walletId)} · {shortAddress(wallet.address)}</span>
+              </>
+            ) : "Connect"}
           </Button>
+          {wallet.connected && (
+            <Button variant="outline" size="icon" asChild className="hidden sm:inline-flex rounded-full" title="Profile">
+              <Link to="/profile"><User className="h-4 w-4" /></Link>
+            </Button>
+          )}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
             className="md:hidden p-2 text-muted-foreground hover:text-foreground transition-colors"
@@ -675,6 +708,7 @@ export default function Landing() {
       </footer>
 
       <WalletDialog open={walletOpen} onOpenChange={setWalletOpen} onConnected={goTrade} />
+      <SwapDialog open={swapOpen} onOpenChange={setSwapOpen} />
     </div>
   );
 }

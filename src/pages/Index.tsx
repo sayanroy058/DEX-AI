@@ -369,11 +369,15 @@ function TradeCalculatorModal({
   const pnl = entryNum && closeNum && qtyNum ? (closeNum - entryNum) * qtyNum * sideSign : 0;
   const pnlPct = entryNum && closeNum ? ((closeNum - entryNum) / entryNum) * 100 * sideSign : 0;
   const roi = margin ? (pnl / margin) * 100 : 0;
-  const targetRoiNum = parseFloat(targetRoi) || 0;
-  const targetMove = entryNum * (targetRoiNum / 100) / leverageNum;
+  // The Target tab's percentage is the favorable/adverse price move on the
+  // full leveraged position. Leverage changes the margin return, not the
+  // underlying price move required to reach this target.
+  const targetMovePct = parseFloat(targetRoi) || 0;
+  const targetMove = entryNum * (targetMovePct / 100);
   const targetPrice = entryNum ? entryNum + targetMove * sideSign : 0;
-  const targetPnl = targetMove * qtyNum;
-  const targetPnlPct = entryNum ? (targetMove / entryNum) * 100 : 0;
+  const targetPnl = targetMove * qtyNum * sideSign;
+  const targetPnlPct = entryNum ? (targetMove / entryNum) * 100 * sideSign : 0;
+  const targetMarginRoi = margin ? (targetPnl / margin) * 100 : 0;
   const averageQty = rows.reduce((sum, row) => sum + (parseFloat(row.qty) || 0), 0);
   const averageNotional = rows.reduce((sum, row) => sum + ((parseFloat(row.entry) || 0) * (parseFloat(row.qty) || 0)), 0);
   const averageEntry = averageQty ? averageNotional / averageQty : 0;
@@ -413,6 +417,7 @@ function TradeCalculatorModal({
           <ResultRow label="Target Price" value={`${targetPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${quoteAsset}`} valueClass="text-primary" />
           <ResultRow label="Profit/Loss" value={`${targetPnl.toLocaleString(undefined, { maximumFractionDigits: 4 })} ${quoteAsset}`} valueClass={resultValueClass(targetPnl)} />
           <ResultRow label="Profit/Loss%" value={`${targetPnlPct.toFixed(2)}%`} valueClass={resultValueClass(targetPnl)} />
+          <ResultRow label="ROI on Margin" value={`${targetMarginRoi.toFixed(2)}%`} valueClass={resultValueClass(targetMarginRoi)} />
           <ResultRow label="Liquidation Price" value={liqValue} valueClass="text-sell" />
         </>
       );
@@ -562,7 +567,7 @@ function TradeCalculatorModal({
                   </div>
                 ) : (
                   <div>
-                    <div className={labelClass}>ROI</div>
+                    <div className={labelClass}>Target Price Move</div>
                     <div className="relative">
                       <input value={targetRoi} onChange={event => setTargetRoi(event.target.value)} placeholder="Enter ROI" inputMode="decimal" className={cn(inputClass, "pr-12")} />
                       <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-base font-bold">%</span>
@@ -911,16 +916,17 @@ const Index = () => {
   const [tradeMode, setTradeMode] = useState<MarketMode>(
     linkedMode === "futures" || linkedMode === "options" ? linkedMode : "spot",
   );
-  // MarketList's Spot/Future sub-tab (MarketKind: "spot"|"perp"|"options") and
-  // TradePanel's Spot/Futures/Options tab (MarketMode: "spot"|"futures"|
-  // "options") name the futures case differently ("perp" vs "futures") but
-  // otherwise mean the same thing — these two keep tradeMode as the single
-  // source of truth so picking either one switches both, and the page loads
-  // on Spot by default (tradeMode's initial value above) rather than
-  // whatever MarketList's own default used to be.
+  // The left market browser and right trade ticket have independent mode
+  // selections. Choosing a row category in the left browser can still choose
+  // the corresponding trade mode, but changing the right ticket must not
+  // switch the left browser's Spot/Future filter.
   const kindForTradeMode = (m: MarketMode): MarketKind | "fav" => (m === "futures" ? "perp" : m);
   const tradeModeForKind = (k: MarketKind | "fav"): MarketMode => (k === "perp" ? "futures" : k === "fav" ? "spot" : k);
-  const handleKindChange = (k: MarketKind | "fav") => setTradeMode(tradeModeForKind(k));
+  const [marketListKind, setMarketListKind] = useState<MarketKind | "fav">(() => kindForTradeMode(tradeMode));
+  const handleKindChange = (k: MarketKind | "fav") => {
+    setMarketListKind(k);
+    setTradeMode(tradeModeForKind(k));
+  };
   // Fixed 2026-09-15: switching market TYPE via TradePanel's own Spot/
   // Futures tabs (as opposed to picking a row in the left MarketList) used
   // to update tradeMode WITHOUT ever touching `symbol` — e.g. opening BI2X
@@ -1088,7 +1094,7 @@ const Index = () => {
             collapsed={collapsed}
             onToggleCollapse={() => setCollapsed(c => !c)}
             onComingSoonChange={setBrowsingComingSoon}
-            kind={kindForTradeMode(tradeMode)}
+            kind={marketListKind}
             onKindChange={handleKindChange}
           />
         );
@@ -1226,7 +1232,7 @@ const Index = () => {
                     collapsed={false}
                     onToggleCollapse={() => {}}
                     onComingSoonChange={setBrowsingComingSoon}
-                    kind={kindForTradeMode(tradeMode)}
+                    kind={marketListKind}
                     onKindChange={handleKindChange}
                   />
                 </div>

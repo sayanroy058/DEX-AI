@@ -30,6 +30,20 @@ const CHAIN_DISPLAY_LABEL: Record<string, string> = { AVAX: "AVAX (Fuji Testnet)
 const DEFAULT_DEPOSIT_ASSET = "USDC";
 const DEFAULT_DEPOSIT_CHAIN = "AVAX";
 const SNOWTRACE_TX_URL = "https://testnet.snowtrace.io/tx/";
+const DEPOSIT_BALANCE_POLL_INTERVAL_MS = 2000;
+const DEPOSIT_BALANCE_POLL_ATTEMPTS = 30;
+
+async function refreshUntilDepositAppears(asset: string, previousBalance: number) {
+  for (let attempt = 0; attempt < DEPOSIT_BALANCE_POLL_ATTEMPTS; attempt++) {
+    const balances = await wallet.refreshBalances();
+    const currentBalance = balances.find((balance) => balance.asset === asset)?.available ?? 0;
+    if (currentBalance > previousBalance) return true;
+    if (attempt + 1 < DEPOSIT_BALANCE_POLL_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, DEPOSIT_BALANCE_POLL_INTERVAL_MS));
+    }
+  }
+  return false;
+}
 
 export function TransferDialog({
   open,
@@ -99,14 +113,14 @@ export function TransferDialog({
         const tokenDecimals = asset === "USDT" ? USDT_DECIMALS : USDC_DECIMALS;
         if (!tokenAddress) return toast.error(`${asset} contract address is not configured yet`);
 
+        const previousBalance = w.balances.find((balance) => balance.asset === asset)?.available ?? 0;
         const txHash = await depositToken(provider, w.address as Address, tokenAddress, tokenDecimals, amount);
 
         // The on-chain transaction only emits a deposit event; the backend
-        // listener credits the server-side Spot balance asynchronously. Pull
-        // that authoritative balance after confirmation so the wallet updates
-        // as soon as the listener has indexed the event (rather than waiting
-        // for the background balance poll).
-        await wallet.refreshBalances();
+        // listener credits the server-side Spot balance asynchronously. Poll
+        // the authoritative balance briefly so a listener/indexing delay does
+        // not leave the portfolio stale until the user reloads the page.
+        await refreshUntilDepositAppears(asset, previousBalance);
         toast.success("Deposit confirmed on-chain", {
           description: `${amt} ${asset} sent to treasury`,
           action: {

@@ -227,9 +227,7 @@ async function syncBalancesByAreaWithBackend() {
 // user's OWN order/swap/transfer still updates promptly, this poll is only
 // the safety net for everything else), and a full pause while the tab is
 // hidden with an immediate refresh on return.
-const BALANCE_POLL_BASE_MS = 5000;
-const BALANCE_POLL_MAX_MS = 30000;
-let balancePollIntervalMs = BALANCE_POLL_BASE_MS;
+const BALANCE_POLL_INTERVAL_MS = 5000;
 let balancePollTimer: ReturnType<typeof setTimeout> | null = null;
 
 function clearBalancePoll() {
@@ -249,11 +247,8 @@ function scheduleBalancePoll() {
         // leave the last-known balances on screen rather than clearing
         // them, and just try again on the next tick.
       })
-      .finally(() => {
-        balancePollIntervalMs = Math.min(balancePollIntervalMs * 2, BALANCE_POLL_MAX_MS);
-        scheduleBalancePoll();
-      });
-  }, balancePollIntervalMs);
+      .finally(scheduleBalancePoll);
+  }, BALANCE_POLL_INTERVAL_MS);
 }
 
 // Called by refreshBalances (i.e. every existing "just did something that
@@ -264,7 +259,6 @@ function scheduleBalancePoll() {
 // slowly even right after the user's own trade, defeating the point of
 // resetting on real activity.
 function markBalanceActivity() {
-  balancePollIntervalMs = BALANCE_POLL_BASE_MS;
   if (balancePollTimer) scheduleBalancePoll();
 }
 

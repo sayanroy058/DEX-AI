@@ -261,17 +261,17 @@ function ChartPane({ symbol, timeframe }: { symbol: string; timeframe: string })
 
     if (isCrypto) {
       const isBi2x = isBI2X(symbol);
-      // The library has no storage of its own, so persist the chart state
-      // (drawings, indicators) per symbol in localStorage and restore it
-      // through `saved_data` on the next construction.
-      const storageKey = `dex-chart-state-v1:${symbol}`;
-      let savedData: object | undefined;
-      try {
-        const raw = localStorage.getItem(storageKey);
-        if (raw) savedData = JSON.parse(raw);
-      } catch {
-        savedData = undefined;
-      }
+      // Keep one shared layout across symbols: chart style, indicators and
+      // drawings configured on any crypto pair become the default everywhere.
+      const storageKey = "dex-chart-state-v2:crypto-shared";
+      const readSavedData = (): object | undefined => {
+        try {
+          const raw = localStorage.getItem(storageKey);
+          return raw ? JSON.parse(raw) : undefined;
+        } catch {
+          return undefined;
+        }
+      };
       const persist = () => {
         try {
           widgetRef.current?.save?.((state: object) => {
@@ -288,6 +288,9 @@ function ChartPane({ symbol, timeframe }: { symbol: string; timeframe: string })
       persistRef.current = persist;
       loadAdvancedChartingLibrary().then(() => {
         if (cancelled || !window.TradingView) return;
+        // The previous symbol's widget persists during teardown. Read only
+        // now so that final save is included in this chart's restored state.
+        const savedData = readSavedData();
         widgetRef.current = new window.TradingView.widget({
           ...commonOptions,
           ...(savedData ? { saved_data: savedData } : {}),

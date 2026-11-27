@@ -14,7 +14,7 @@
 // history once that exists on the backend — nothing else in TradingChart.tsx
 // needs to change, the widget only knows about this interface.
 
-import { readCandles, writeCandles, deliverLateBars, trackTicks, untrackTicks } from "./candleCache";
+import { readCandles, writeCandles, normalizeCandles, deliverLateBars, trackTicks, untrackTicks } from "./candleCache";
 
 type ResolutionString = string;
 
@@ -79,6 +79,41 @@ const RESOLUTION_TO_INTERVAL: Record<string, string> = {
   "D": "1d",
   "W": "1w",
 };
+
+const BINANCE_KLINE_BASES = [
+  "https://api.binance.com/api/v3/klines",
+  "https://api1.binance.com/api/v3/klines",
+  "https://api2.binance.com/api/v3/klines",
+  "https://api3.binance.com/api/v3/klines",
+];
+
+async function fetchKlines(symbol: string, interval: string, toSeconds: number, limit: number) {
+  let lastError: unknown;
+  for (const endpoint of BINANCE_KLINE_BASES) {
+    const url = `${endpoint}?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&endTime=${toSeconds * 1000}&limit=${limit}`;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error(`Binance klines ${res.status}`);
+      const raw: unknown = await res.json();
+      if (!Array.isArray(raw)) throw new Error("Unexpected Binance kline response");
+      const bars = raw.map((k) => {
+        const row = k as [number, string, string, string, string, string];
+        return {
+          time: row[0],
+          open: parseFloat(row[1]),
+          high: parseFloat(row[2]),
+          low: parseFloat(row[3]),
+          close: parseFloat(row[4]),
+          volume: parseFloat(row[5]),
+        };
+      });
+      return normalizeCandles(bars);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError ?? "Binance candle history unavailable"));
+}
 
 function resolutionToMs(resolution: string): number {
   const interval = RESOLUTION_TO_INTERVAL[resolution] ?? "1m";
@@ -207,45 +242,44 @@ export function createBinanceDatafeed() {
       const interval = RESOLUTION_TO_INTERVAL[resolution] ?? "1m";
       const binanceSymbol = toBinanceSymbol(symbolInfo.ticker);
       const limit = Math.min(Math.max(periodParams.countBack, 1), 1000);
-      const url =
-        `https://api.binance.com/api/v3/klines?symbol=${binanceSymbol}&interval=${interval}` +
-        `&endTime=${periodParams.to * 1000}&limit=${limit}`;
-      const fetchBars = async (): Promise<Bar[]> => {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`binance klines ${res.status}`);
-        const raw: unknown[] = await res.json();
-        return raw.map((k) => {
-          const row = k as [number, string, string, string, string, string];
-          return {
-            time: row[0],
-            open: parseFloat(row[1]),
-            high: parseFloat(row[2]),
-            low: parseFloat(row[3]),
-            close: parseFloat(row[4]),
-            volume: parseFloat(row[5]),
-          };
-        });
-      };
+      const fetchBars = () => fetchKlines(binanceSymbol, interval, periodParams.to, limit);
       // First load of a chart: paint cached candles right away, then refresh
       // in the background and stream in anything newer (see candleCache.ts).
       const cacheKey = `binance:${binanceSymbol}:${resolution}`;
       const cached = periodParams.firstDataRequest ? readCandles(cacheKey) : null;
       if (cached) {
-        onResult(cached.slice(-limit), { noData: false });
+        const validCached = normalizeCandles(cached).filter((bar) => bar.time <= periodParams.to * 1000);
+        if (validCached.length === 0) {
+          try {
+            const bars = normalizeCandles(await fetchBars()).filter((bar) => bar.time >= periodParams.from * 1000 && bar.time <= periodParams.to * 1000);
+            if (periodParams.firstDataRequest) writeCandles(cacheKey, bars);
+            onResult(bars, { noData: bars.length === 0 });
+          } catch (err) {
+            const fallback = normalizeCandles(cached).filter((bar) => bar.time >= periodParams.from * 1000 && bar.time <= periodParams.to * 1000);
+            if (fallback.length) onResult(fallback.slice(-limit), { noData: false });
+            else onError(err instanceof Error ? err.message : String(err));
+          }
+          return;
+        }
+        onResult(validCached.slice(-limit), { noData: false });
         fetchBars()
           .then((fresh) => {
             writeCandles(cacheKey, fresh);
-            deliverLateBars(cacheKey, fresh.filter((b) => b.time >= cached[cached.length - 1].time));
+            deliverLateBars(cacheKey, fresh.filter((b) => b.time >= validCached[validCached.length - 1].time));
           })
           .catch(() => {});
         return;
       }
       try {
-        const bars = await fetchBars();
+        const bars = normalizeCandles(await fetchBars()).filter((bar) => bar.time >= periodParams.from * 1000 && bar.time <= periodParams.to * 1000);
         if (periodParams.firstDataRequest) writeCandles(cacheKey, bars);
         onResult(bars, { noData: bars.length === 0 });
       } catch (err) {
-        onError(err instanceof Error ? err.message : String(err));
+        // A temporarily unreachable exchange should not turn history into a
+        // fatal chart error when this browser has older candles saved.
+        const fallback = readCandles(cacheKey);
+        if (fallback?.length) onResult(fallback.slice(-limit), { noData: false });
+        else onError(err instanceof Error ? err.message : String(err));
       }
     },
 

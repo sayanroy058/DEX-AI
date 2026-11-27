@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMarkets } from "@/lib/useMarkets";
 import { formatPrice, AssetClass, MarketKind } from "@/lib/mockData";
-import { Star, Search, ChevronLeft, ChevronRight, Bitcoin, DollarSign, Droplet, Briefcase } from "lucide-react";
+import { Star, Search, Bitcoin, DollarSign, Droplet, Briefcase } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 
@@ -12,12 +12,8 @@ import { Input } from "@/components/ui/input";
 // see backendMarkets.ts, matching-engine/cmd/engine/markets.go's
 // disabledMarkets, and Price-Fetcher's DefaultInstruments for where the
 // underlying implementation still lives.
-// Forex/Commodity/Stocks removed from the visible tabs (2026-09-17: product
-// decision — don't advertise unavailable markets with SOON badges). The
-// backend implementations still live (see backendMarkets.ts,
-// matching-engine/cmd/engine/markets.go's disabledMarkets, and
-// Price-Fetcher's DefaultInstruments); restore their entries here to bring
-// the tabs back.
+// Unavailable asset classes stay visible as disabled placeholders so the
+// collapsed and expanded market rails have the same set of class icons.
 const ASSET_TABS: { id: AssetClass; label: string; icon: any; kinds: MarketKind[]; comingSoon?: boolean }[] = [
   { id: "crypto", label: "Crypto", icon: Bitcoin, kinds: ["spot", "perp"] },
   // { id: "forex", label: "Forex", icon: DollarSign, kinds: ["perp"], comingSoon: true },
@@ -108,13 +104,6 @@ export function MarketList({
   if (collapsed) {
     return (
       <div className="glass rounded-b-lg rounded-t-none flex h-full flex-col overflow-hidden items-center justify-start py-1.5 gap-1.5">
-        <button
-          onClick={onToggleCollapse}
-          className="p-1.5 rounded hover:bg-muted/30 text-muted-foreground hover:text-primary shrink-0"
-          title="Expand market list"
-        >
-          <ChevronRight className="h-3.5 w-3.5" />
-        </button>
         <div className="h-px w-5 bg-border shrink-0" />
         <div className="flex flex-col items-center gap-1.5">
           {ASSET_TABS.map(a => (
@@ -128,6 +117,18 @@ export function MarketList({
               title={a.label}
             >
               <a.icon className="h-3.5 w-3.5" />
+            </button>
+          ))}
+          {PLACEHOLDER_TABS.map(t => (
+            <button
+              key={t.label}
+              type="button"
+              disabled
+              aria-disabled="true"
+              title={`${t.label} — coming soon`}
+              className="p-1.5 rounded text-muted-foreground/40 cursor-not-allowed shrink-0"
+            >
+              <t.icon className="h-3.5 w-3.5" />
             </button>
           ))}
         </div>
