@@ -48,7 +48,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </Link>
 
         <nav className="hidden lg:flex items-center gap-0.5 ml-3 overflow-x-auto">
-          {navItems.map(item => (
+          {navItems.map(item => item.to === "/prediction" ? (
+            <button key={item.to} type="button" disabled title="Prediction is temporarily unavailable" className="px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap text-muted-foreground opacity-50 cursor-not-allowed"><item.icon className="h-3.5 w-3.5" />{item.label}</button>
+          ) : (
             <RouterNavLink
               key={item.to}
               to={item.to}
@@ -146,7 +148,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <SwapDialog open={swapOpen} onOpenChange={setSwapOpen} />
 
       <nav className="lg:hidden flex items-center gap-1 px-2 py-2 glass-strong border-b border-glass-border overflow-x-auto scrollbar-none">
-        {navItems.map(item => (
+        {navItems.map(item => item.to === "/prediction" ? (
+          <button key={item.to} type="button" disabled title="Prediction is temporarily unavailable" className="px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 whitespace-nowrap text-muted-foreground opacity-50 cursor-not-allowed"><item.icon className="h-3.5 w-3.5" />{item.label}</button>
+        ) : (
           <RouterNavLink
             key={item.to}
             to={item.to}

@@ -48,7 +48,7 @@ export default function Landing() {
           {/* <Link to="/copy" className="hover:text-foreground transition-colors">Copy</Link> Copy Trading hidden */}
           <Link to="/prop" className="hover:text-foreground transition-colors">Prop Firm</Link>
           <Link to="/p2p" className="hover:text-foreground transition-colors">P2P</Link>
-          <Link to="/prediction" className="hover:text-foreground transition-colors">Predict</Link>
+          <button type="button" disabled title="Prediction is temporarily unavailable" className="opacity-50 cursor-not-allowed">Predict</button>
           <Link to="/token" className="hover:text-foreground transition-colors">Token</Link>
           <Link to="/staking" className="hover:text-foreground transition-colors">Staking</Link>
           <Link to="/sip" className="hover:text-foreground transition-colors">SIP/SWP</Link>
@@ -107,7 +107,7 @@ export default function Landing() {
           {/* <Link to="/copy" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Copy</Link> Copy Trading hidden */}
           <Link to="/prop" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Prop Firm</Link>
           <Link to="/p2p" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>P2P</Link>
-          <Link to="/prediction" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Predict</Link>
+          <button type="button" disabled title="Prediction is temporarily unavailable" className="text-muted-foreground opacity-50 cursor-not-allowed text-left font-medium py-2 border-b border-border/60">Predict</button>
           <Link to="/token" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Token</Link>
           <Link to="/staking" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Staking</Link>
           <Link to="/sip" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>SIP/SWP</Link>
