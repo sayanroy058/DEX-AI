@@ -236,6 +236,11 @@ export default function SIP() {
 
   const filteredPlans = plans.filter((p) => p.type === activeTab);
 
+  function todayLocal() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+
   async function handleCreatePlan() {
     if (submitting) return;
     let amountUsdRaw: string;
@@ -247,6 +252,14 @@ export default function SIP() {
     }
     if (!startDate) {
       toast({ title: "Pick a start date", variant: "destructive" });
+      return;
+    }
+    if (startDate < todayLocal()) {
+      toast({ title: "Start date cannot be in the past", variant: "destructive" });
+      return;
+    }
+    if (endDate && endDate <= startDate) {
+      toast({ title: "End date must be after the start date", variant: "destructive" });
       return;
     }
     const needsDayOfPeriod = frequency === "MONTHLY" || frequency === "YEARLY";
@@ -635,12 +648,12 @@ export default function SIP() {
                   </Field>
                 )}
                 <Field label="Start Date">
-                  <Input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} />
+                  <Input type="date" min={todayLocal()} value={startDate} onChange={(event) => setStartDate(event.target.value)} />
                 </Field>
                 <Field label="End Date (optional)">
                   <Input
                     type="date"
-                    min={startDate || undefined}
+                    min={startDate && startDate > todayLocal() ? startDate : todayLocal()}
                     value={endDate}
                     onChange={(event) => setEndDate(event.target.value)}
                   />

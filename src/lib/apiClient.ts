@@ -682,3 +682,8 @@ export function formatSipAmount(raw: string): string {
   const fraction = (value % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
   return fraction ? `${whole}.${fraction}` : whole.toString();
 }
+
+export type WalletTransaction = { id: string; kind: string; token: string; amount: string; txHash?: string; status: string; createdAt: string };
+export function getWalletTransactions(offset = 0, kind = "") {
+  return tradeReq<{ transactions: WalletTransaction[]; hasMore: boolean }>(`/wallet/transactions?offset=${offset}&kind=${encodeURIComponent(kind)}`);
+}

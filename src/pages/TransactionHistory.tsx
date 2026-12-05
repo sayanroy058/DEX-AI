@@ -3,21 +3,44 @@ import { Link } from "react-router-dom";
 import { ArrowLeft, ArrowDownToLine, ArrowUpFromLine, History, Clock, CheckCircle2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-// Moved out of Portfolio.tsx into its own page — same mock data for now
-// (still not backed by a real deposit/withdraw ledger endpoint; see
-// Portfolio.tsx's own long-standing comment on this). Kept as mock here
-// rather than invented real data, since wiring this to a real endpoint is
-// a separate piece of work.
-const TRANSACTIONS = [
-  { id: "T001", type: "Deposit", asset: "USDT", amount: "+5,000", date: "2026-05-10", status: "completed", network: "TRC-20" },
-  { id: "T002", type: "Withdraw", asset: "USDT", amount: "-2,000", date: "2026-05-08", status: "completed", network: "ERC-20" },
-  { id: "T003", type: "Deposit", asset: "BTC", amount: "+0.05", date: "2026-05-06", status: "completed", network: "BTC" },
-  { id: "T004", type: "Withdraw", asset: "ETH", amount: "-0.8", date: "2026-05-04", status: "pending", network: "ERC-20" },
-  { id: "T005", type: "Deposit", asset: "SOL", amount: "+12", date: "2026-05-02", status: "completed", network: "SOL" },
-  { id: "T006", type: "Withdraw", asset: "USDT", amount: "-500", date: "2026-04-29", status: "failed", network: "TRC-20" },
-];
+import { useCallback, useEffect, useState } from "react";
+import { getWalletTransactions, type WalletTransaction } from "@/lib/apiClient";
+import { useWallet } from "@/lib/useWallet";
+
+function formatAmount(raw: string) {
+  const digits = raw.replace(/^0+/, "") || "0";
+  const padded = digits.padStart(7, "0");
+  const whole = padded.slice(0, -6).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const fraction = padded.slice(-6).replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole;
+}
 
 const TransactionHistory = () => {
+  const wallet = useWallet();
+  const [transactions, setTransactions] = useState<WalletTransaction[]>([]);
+  const [filter, setFilter] = useState("All");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [hasMore, setHasMore] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const load = useCallback(async (page: number, signal: { cancelled: boolean }) => {
+    setLoading(true); setError("");
+    try {
+      const result = await getWalletTransactions(page, filter === "All" ? "" : filter === "Deposit" ? "deposit" : "withdrawal_request");
+      if (signal.cancelled) return;
+      setTransactions(result.transactions); setHasMore(result.hasMore); setOffset(page);
+    } catch (e) {
+      if (!signal.cancelled) { setTransactions([]); setError(e instanceof Error ? e.message : "Could not load transactions."); }
+    } finally { if (!signal.cancelled) setLoading(false); }
+  }, [filter]);
+  useEffect(() => {
+    const signal = { cancelled: false };
+    setTransactions([]); setOffset(0); setHasMore(false); setError("");
+    if (wallet.connected && wallet.userId) void load(0, signal);
+    else setLoading(false);
+    return () => { signal.cancelled = true; };
+  }, [wallet.connected, wallet.userId, load]);
+  const visible = transactions.filter(t => filter === "All" || (filter === "Deposit" ? t.kind === "deposit" : t.kind === "withdrawal_request"));
   return (
     <AppShell>
       <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-4 sm:space-y-6">
@@ -35,8 +58,8 @@ const TransactionHistory = () => {
           <div className="px-4 py-3 border-b border-border/50 flex items-center justify-between">
             <h3 className="font-semibold flex items-center gap-2"><History className="h-4 w-4 text-primary" /> All Transactions</h3>
             <div className="flex gap-1">
-              {["All", "Deposit", "Withdraw"].map((f, i) => (
-                <button key={f} className={cn("px-2 py-1 text-[10px] rounded", i === 0 ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted/40")}>{f}</button>
+              {["All", "Deposit", "Withdraw"].map((f) => (
+                <button key={f} onClick={() => setFilter(f)} className={cn("px-2 py-1 text-[10px] rounded", filter === f ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted/40")}>{f}</button>
               ))}
             </div>
           </div>
@@ -53,27 +76,33 @@ const TransactionHistory = () => {
                 </tr>
               </thead>
               <tbody>
-                {TRANSACTIONS.map(t => (
+                {visible.map(t => (
                   <tr key={t.id} className="border-b border-border/30 hover:bg-muted/20">
                     <td className="px-4 py-3">
-                      <span className={cn("flex items-center gap-1.5 font-medium text-xs", t.type === "Deposit" ? "text-buy" : "text-sell")}>
-                        {t.type === "Deposit" ? <ArrowDownToLine className="h-3 w-3" /> : <ArrowUpFromLine className="h-3 w-3" />}
-                        {t.type}
+                      <span className={cn("flex items-center gap-1.5 font-medium text-xs", t.kind === "deposit" ? "text-buy" : "text-sell")}>
+                        {t.kind === "deposit" ? <ArrowDownToLine className="h-3 w-3" /> : <ArrowUpFromLine className="h-3 w-3" />}
+                        {t.kind === "deposit" ? "Deposit" : "Withdraw"}
                       </span>
                     </td>
-                    <td className="font-mono font-semibold">{t.asset}</td>
-                    <td className={cn("text-right font-mono font-bold", t.type === "Deposit" ? "text-buy" : "text-sell")}>{t.amount}</td>
-                    <td className="text-right text-xs text-muted-foreground">{t.network}</td>
-                    <td className="text-right text-xs text-muted-foreground">{t.date}</td>
+                    <td className="font-mono font-semibold">{t.token}</td>
+                    <td className={cn("text-right font-mono font-bold", t.kind === "deposit" ? "text-buy" : "text-sell")}>{t.kind === "deposit" ? "+" : "-"}{formatAmount(t.amount)}</td>
+                    <td className="text-right text-xs text-muted-foreground">—</td>
+                    <td className="text-right text-xs text-muted-foreground">{new Date(t.createdAt).toLocaleString()}</td>
                     <td className="text-right pr-4">
-                      {t.status === "completed" && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-buy bg-buy/10 border border-buy/20 rounded px-2 py-0.5"><CheckCircle2 className="h-2.5 w-2.5" /> Completed</span>}
-                      {t.status === "pending" && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-warning bg-warning/10 border border-warning/20 rounded px-2 py-0.5"><Clock className="h-2.5 w-2.5" /> Pending</span>}
-                      {t.status === "failed" && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sell bg-sell/10 border border-sell/20 rounded px-2 py-0.5"><XCircle className="h-2.5 w-2.5" /> Failed</span>}
+                      {t.status === "confirmed" && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-buy bg-buy/10 border border-buy/20 rounded px-2 py-0.5"><CheckCircle2 className="h-2.5 w-2.5" /> Completed</span>}
+                      {(t.status === "pending" || t.status === "processing") && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-warning bg-warning/10 border border-warning/20 rounded px-2 py-0.5"><Clock className="h-2.5 w-2.5" /> Pending</span>}
+                      {(t.status === "failed" || t.status === "rejected") && <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sell bg-sell/10 border border-sell/20 rounded px-2 py-0.5"><XCircle className="h-2.5 w-2.5" /> Failed</span>}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {!wallet.connected && <p className="p-6 text-center text-muted-foreground">Connect your wallet to view transactions.</p>}
+            {wallet.connected && !wallet.userId && <p className="p-6 text-center text-muted-foreground">Sign in with your wallet to view transactions.</p>}
+            {loading && <p className="p-6 text-center text-muted-foreground">Loading transactions...</p>}
+            {error && <div className="p-6 text-center text-destructive">Could not load transaction history. <button className="underline" onClick={() => void load(offset, { cancelled: false })}>Try again</button></div>}
+            {!loading && !error && wallet.userId && visible.length === 0 && <p className="p-6 text-center text-muted-foreground">No transactions found on this page.</p>}
+            {(offset > 0 || hasMore) && <div className="flex justify-end gap-3 p-4"><button disabled={loading || offset === 0} onClick={() => void load(Math.max(0, offset - 50), { cancelled: false })}>Previous</button><button disabled={loading || !hasMore} onClick={() => void load(offset + 50, { cancelled: false })}>Next</button></div>}
           </div>
         </div>
       </div>
