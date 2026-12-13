@@ -333,7 +333,9 @@ export type RewardOffer = {
   Title: string;
   Start: string;
   End: string;
-  Deadline: string;
+  ID: string;
+  TradeDays: number;
+  ClaimDays: number;
   Asset: string;
   Published: boolean;
   Revision: number;
@@ -341,14 +343,26 @@ export type RewardOffer = {
 };
 export type RewardResult = {
   offer?: RewardOffer;
-  today?: string;
   joined?: boolean;
-  deposit?: string;
-  volume?: string;
-  target?: string;
-  bonus?: string;
-  unlocked?: boolean;
+  entries?: {
+    Offer: RewardOffer;
+    Tier: number;
+    Activated: string;
+    TradeBy: string;
+    ClaimBy: string | null;
+    Claimed: string | null;
+    Status: string;
+    Deposit: string;
+    Volume: string;
+    Bonus: string;
+  }[];
 };
+export function rewardAction(Action: "activate" | "claim", offer: RewardOffer, Tier?: number) {
+  return adminReq<RewardResult>("/rewards", {
+    method: "POST", credentials: "include",
+    body: JSON.stringify({ Action, ID: offer.ID, Revision: offer.Revision, Tier }),
+  });
+}
 export function getRewards(admin: boolean) {
   return adminReq<RewardResult>(admin ? "/admin/rewards" : "/rewards", admin ? {} : { credentials: "include" });
 }
