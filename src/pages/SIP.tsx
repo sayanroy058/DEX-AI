@@ -561,16 +561,22 @@ export default function SIP() {
               Build long-term wealth with systematic investing and withdrawals.
             </p>
           </div>
-          <div className="glass rounded-xl px-4 py-3 border border-primary/30 w-full sm:w-auto sm:min-w-52">
-            <div className="text-[11px] text-muted-foreground uppercase tracking-wide flex items-center gap-1">
-              <Wallet className="h-3 w-3" /> Spot BI2XUSD Balance
-            </div>
-            <div className="text-xl font-bold font-mono mt-1">
-              {(() => {
-                const bal = wallet.balances.find((b) => b.asset === "BI2XUSD")?.available;
-                return bal === undefined ? "—" : `$${bal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-              })()}
-            </div>
+          <div className="grid grid-cols-2 gap-3 w-full sm:w-auto">
+            {(["BI2XUSD", "BI2X"] as const).map((balanceAsset) => {
+              const balance = wallet.connected
+                ? wallet.balances.find((b) => b.asset === balanceAsset)?.available
+                : undefined;
+              return (
+                <div key={balanceAsset} className="glass rounded-xl px-4 py-3 border border-primary/30 sm:min-w-44">
+                  <div className="text-[11px] text-muted-foreground uppercase tracking-wide flex items-center gap-1">
+                    <Wallet className="h-3 w-3" /> Spot {balanceAsset} Available
+                  </div>
+                  <div className="text-xl font-bold font-mono mt-1">
+                    {balance === undefined ? "—" : balance.toLocaleString(undefined, { maximumFractionDigits: 6 })} <span className="text-xs font-medium">{balanceAsset}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
 
