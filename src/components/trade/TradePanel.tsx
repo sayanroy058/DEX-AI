@@ -117,10 +117,17 @@ export function TradePanel({
   const [leverageInput, setLeverageInput] = useState("10");
   const [isCustomLeverageOpen, setIsCustomLeverageOpen] = useState(false);
   const [sizePct, setSizePct] = useState(25);
+  const [sizeIsManual, setSizeIsManual] = useState(false);
   const [sizeInput, setSizeInput] = useState((maxSpendable * 0.25).toFixed(2));
   useEffect(() => {
-    setSizeInput((maxSpendable * (sizePct / 100)).toFixed(isSpotSell ? 8 : 2));
-  }, [maxSpendable, isSpotSell, sizePct]);
+    if (!sizeIsManual) setSizeInput((maxSpendable * (sizePct / 100)).toFixed(isSpotSell ? 8 : 2));
+  }, [maxSpendable, isSpotSell, sizePct, sizeIsManual]);
+  useEffect(() => {
+    if (!sizeIsManual) return;
+    const amount = Number(sizeInput);
+    setSizePct(maxSpendable > 0 && Number.isFinite(amount) ? clamp(amount / maxSpendable * 100, 0, 100) : 0);
+  }, [sizeInput, maxSpendable, sizeIsManual]);
+  useEffect(() => { setSizeIsManual(false); }, [symbol, mode, side]);
   const [limitPrice, setLimitPrice] = useState(price.toFixed(2));
   // useState(price...) above only reads `price` on first render. `price` is
   // 0 (or a mock value) until the real live-price hook resolves — usually
@@ -250,15 +257,17 @@ export function TradePanel({
   // maxSpendable (declared above, near BALANCE) already accounts for the
   // spot-buy fee-inclusive reservation, so sizing off it here keeps this in
   // sync with the sizeInput box without repeating the (1 + feeRate) math.
-  const sizeUsd = isSpotSell
-    ? BALANCE * (sizePct / 100) * price
+  const parsedSize = Number(sizeInput);
+  const spendAmount = sizeIsManual
+    ? (Number.isFinite(parsedSize) ? clamp(parsedSize, 0, maxSpendable) : 0)
     : maxSpendable * (sizePct / 100);
+  const sizeUsd = isSpotSell ? spendAmount * price : spendAmount;
   const orderValue = sizeUsd * effLeverage;
   const lotSize = Number(marketMetadata?.lotSize ?? 0);
   const tickSize = Number(marketMetadata?.tickSize ?? 0);
   const lotDecimals = lotSize > 0 ? Math.max(0, Math.ceil(-Math.log10(lotSize))) : 8;
   const quantityDecimals = isSpotSell ? Math.max(8, lotDecimals) : lotDecimals;
-  const rawPositionSize = isSpotSell ? BALANCE * (sizePct / 100) : orderValue / price;
+  const rawPositionSize = isSpotSell ? spendAmount : (price > 0 ? orderValue / price : 0);
   // Spot sells must be able to liquidate dust balances below the normal
   // market lot size. Buys, futures, and MM orders retain lot rounding.
   const positionSize = isSpotSell
@@ -544,6 +553,7 @@ export function TradePanel({
   };
   const setSizePercentValue = (value: number) => {
     const next = clamp(value, 0.004, 100);
+    setSizeIsManual(false);
     setSizePct(next);
     setSizeInput((maxSpendable * (next / 100)).toFixed(isSpotSell ? 8 : 2));
   };
@@ -570,26 +580,15 @@ export function TradePanel({
   };
   const handleSizeInputChange = (raw: string) => {
     const value = sanitizeDecimal(raw);
-    if (value === "") {
-      setSizeInput(value);
-      return;
-    }
-    const numericValue = parseFloat(value);
-    if (!Number.isFinite(numericValue)) {
-      setSizeInput(value);
-      return;
-    }
-    const usdnValue = clamp(numericValue, 0, maxSpendable);
-    setSizeInput(usdnValue === numericValue ? value : usdnValue.toFixed(isSpotSell ? 8 : 2));
-    setSizePct((usdnValue / maxSpendable) * 100);
+    setSizeIsManual(true);
+    setSizeInput(value);
   };
   const handleSizeBlur = () => {
     const numericValue = parseFloat(sizeInput);
-    const usdnValue = Number.isFinite(numericValue)
-      ? clamp(numericValue, 0, maxSpendable)
-      : sizeUsd;
-    setSizePct((usdnValue / maxSpendable) * 100);
-    setSizeInput(usdnValue.toFixed(isSpotSell ? 8 : 2));
+    if (!Number.isFinite(numericValue)) return;
+    const amount = clamp(numericValue, 0, maxSpendable);
+    setSizePct(maxSpendable > 0 ? amount / maxSpendable * 100 : 0);
+    if (amount !== numericValue) setSizeInput(String(amount));
   };
 
   const Row = ({ label, value, valueClass = "" }: { label: React.ReactNode; value: React.ReactNode; valueClass?: string }) => (
@@ -705,6 +704,8 @@ export function TradePanel({
             </div>
             <Input
               value={limitPrice}
+              inputMode="decimal"
+              aria-label="Order price"
               onFocus={() => { editedPriceRef.current = true; }}
               onChange={e => { editedPriceRef.current = true; setLimitPrice(sanitizeDecimal(e.target.value)); }}
               className="h-9 rounded-lg font-mono text-sm bg-muted/30 border-border px-3"
@@ -902,13 +903,14 @@ export function TradePanel({
                 aria-label="Enable take profit"
               />
               <span className="text-xs">Take Profit</span>
-              <Input disabled={!tpEnabled} value={tp} onChange={e => setTp(sanitizeDecimal(e.target.value))}
+              <Input disabled={!tpEnabled} value={tp} inputMode="decimal" aria-label="Take profit price" onChange={e => setTp(sanitizeDecimal(e.target.value))}
                 className="h-7 rounded-md font-mono text-xs text-buy px-2" />
               <div className="flex items-center gap-0.5">
                 <span className="text-xs text-buy font-mono">+</span>
                 <Input
                   disabled={!tpEnabled}
                   value={tpPctInput}
+                  inputMode="decimal"
                   onChange={e => {
                     const clean = sanitizeDecimal(e.target.value);
                     setTpPctInput(clean);
@@ -933,13 +935,14 @@ export function TradePanel({
                 aria-label="Enable stop loss"
               />
               <span className="text-xs">Stop Loss</span>
-              <Input disabled={!slEnabled} value={sl} onChange={e => setSl(sanitizeDecimal(e.target.value))}
+              <Input disabled={!slEnabled} value={sl} inputMode="decimal" aria-label="Stop loss price" onChange={e => setSl(sanitizeDecimal(e.target.value))}
                 className="h-7 rounded-md font-mono text-xs text-sell px-2" />
               <div className="flex items-center gap-0.5">
                 <span className="text-xs text-sell font-mono">-</span>
                 <Input
                   disabled={!slEnabled}
                   value={slPctInput}
+                  inputMode="decimal"
                   onChange={e => {
                     const clean = sanitizeDecimal(e.target.value);
                     setSlPctInput(clean);

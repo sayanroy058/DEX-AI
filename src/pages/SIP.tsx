@@ -572,7 +572,7 @@ export default function SIP() {
                     <Wallet className="h-3 w-3" /> Spot {balanceAsset} Available
                   </div>
                   <div className="text-xl font-bold font-mono mt-1">
-                    {balance === undefined ? "—" : balance.toLocaleString(undefined, { maximumFractionDigits: 6 })} <span className="text-xs font-medium">{balanceAsset}</span>
+                    {balance === undefined ? "—" : balance.toLocaleString(undefined, { maximumFractionDigits: 2 })} <span className="text-xs font-medium">{balanceAsset}</span>
                   </div>
                 </div>
               );
