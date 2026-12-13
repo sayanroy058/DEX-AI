@@ -39,7 +39,50 @@ const format = (value?: string) =>
 const rules =
   "Choose one tier per campaign. Your first confirmed on-chain deposit within that range after activation sets your bonus. Only futures fills after that deposit count. Self-trades are excluded. Claim your voucher to receive USDC in your Spot wallet.";
 
-function Editor({ initial }: { initial?: RewardOffer }) {
+function Manager({
+  offers,
+  refresh,
+}: {
+  offers: RewardOffer[];
+  refresh: () => Promise<unknown>;
+}) {
+  const [id, select] = useState(offers[0]?.ID ?? "");
+  return (
+    <>
+      <div className="flex gap-3 flex-wrap">
+        <select
+          aria-label="Choose campaign"
+          className="min-w-0 flex-1 rounded-lg border bg-card px-3"
+          value={id}
+          onChange={(e) => select(e.target.value)}
+        >
+          <option value="">New campaign</option>
+          {offers.map((o) => (
+            <option key={o.ID} value={o.ID}>
+              {o.Title} · {o.ID} · {o.Published ? "Published" : "Draft"}
+            </option>
+          ))}
+        </select>
+        <Button onClick={() => select("")}>+ New campaign</Button>
+      </div>
+      <Editor
+        key={id}
+        initial={offers.find((o) => o.ID === id)}
+        onSave={async (saved) => {
+          await refresh();
+          select(saved.ID);
+        }}
+      />
+    </>
+  );
+}
+function Editor({
+  initial,
+  onSave,
+}: {
+  initial?: RewardOffer;
+  onSave: (o: RewardOffer) => Promise<void>;
+}) {
   const [offer, set] = useState(initial ?? blank);
   const [busy, pending] = useState(false);
   const [message, notify] = useState("");
@@ -55,7 +98,7 @@ function Editor({ initial }: { initial?: RewardOffer }) {
         if (
           offer.Published &&
           !window.confirm(
-            "Publish these terms? This replaces the current offer for new activations. Existing activations keep their terms.",
+            "Publish these terms? Other campaigns stay unchanged. Existing activations keep their terms.",
           )
         )
           return;
@@ -63,6 +106,7 @@ function Editor({ initial }: { initial?: RewardOffer }) {
         try {
           const saved = await saveRewards(offer);
           set(saved);
+          await onSave(saved);
           notify(
             saved.Published
               ? "Offer published."
@@ -96,6 +140,7 @@ function Editor({ initial }: { initial?: RewardOffer }) {
             <Input
               required
               pattern="[a-z0-9\-]{1,48}"
+              readOnly={offer.Revision > 0}
               value={offer.ID}
               onChange={(e) => edit({ ID: e.target.value })}
             />
@@ -217,7 +262,13 @@ function Details({
   data: RewardResult;
   refresh: () => void;
 }) {
-  const { offer, entries = [] } = data;
+  const { offers, entries = [] } = data;
+  const [history, showHistory] = useState(false);
+  const available = offers.filter(
+    (o) => !entries.some((p) => p.Offer.ID === o.ID),
+  );
+  const past = entries.filter((p) => p.Claimed || p.Status.endsWith("expired"));
+  const active = entries.filter((p) => !past.includes(p));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function act(
@@ -236,7 +287,8 @@ function Details({
     setError("");
     try {
       await rewardAction(action, c, index);
-      if (action === "claim") void walletStore.refreshBalances().catch(() => {});
+      if (action === "claim")
+        void walletStore.refreshBalances().catch(() => {});
     } catch (e) {
       setError(e instanceof Error ? e.message : "Please try again.");
     } finally {
@@ -246,103 +298,222 @@ function Details({
   }
   return (
     <>
-      <p className="text-sm text-muted-foreground">{rules}</p>
+      <section className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-blue-700 via-indigo-600 to-violet-600 p-6 sm:p-9 text-white">
+        <Gift
+          aria-hidden
+          className="absolute -right-4 -bottom-12 -z-10 rotate-12 opacity-10"
+          size={240}
+          strokeWidth={1.3}
+        />
+        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
+          Rewards
+        </h1>
+        <p className="mt-2 text-indigo-50">
+          Activate multiple offers and earn USDC for your Spot wallet.
+        </p>
+        <ol className="mt-6 grid grid-cols-2 sm:flex gap-3 sm:gap-6 text-sm font-medium">
+          {["Activate", "Deposit", "Trade futures", "Claim USDC"].map(
+            (step, i) => (
+              <li key={step} className="flex items-center gap-2">
+                <span className="grid place-items-center rounded-full bg-white/20 h-6 w-6">
+                  {i + 1}
+                </span>
+                {step}
+              </li>
+            ),
+          )}
+        </ol>
+      </section>
+      <div className="flex gap-6 border-b">
+        {[false, true].map((h) => (
+          <button
+            key={String(h)}
+            aria-pressed={history === h}
+            onClick={() => showHistory(h)}
+            className={
+              "border-b-2 pb-3 font-semibold " +
+              (history === h
+                ? "border-primary text-primary"
+                : "border-transparent text-muted-foreground")
+            }
+          >
+            {h ? "History (" + past.length + ")" : "Offers & progress"}
+          </button>
+        ))}
+      </div>
       {error && (
         <p role="alert" className="text-destructive">
           {error}
         </p>
       )}
-      {entries.map((p) => {
-        const t = p.Offer.Tiers[p.Tier];
-        return (
-          <article
-            key={p.Offer.ID}
-            className="space-y-3 rounded-xl border bg-card p-5"
-          >
-            <div className="flex flex-wrap justify-between gap-2 font-semibold">
-              <h2>
-                {p.Offer.Title} · {t.Percent}%
-              </h2>
-              <span className="text-primary">{p.Status}</span>
-            </div>
-            {p.Claimed ? (
-              <p>
-                Credited {format(p.Bonus)} USDC to Spot on{" "}
-                {new Date(p.Claimed).toLocaleString()}
+      {!history && active.length > 0 && (
+        <h2 className="text-xl font-semibold">My rewards · {active.length}</h2>
+      )}
+      {history && !past.length && <p>No claimed or expired rewards yet.</p>}
+      <div className="grid gap-4 md:grid-cols-2 empty:hidden">
+        {(history ? past : active).map((p) => {
+          const t = p.Offer.Tiers[p.Tier];
+          return (
+            <article
+              key={p.Offer.ID}
+              className="space-y-3 rounded-xl border bg-card p-5"
+            >
+              <div className="flex flex-wrap justify-between gap-2 font-semibold">
+                <h2>
+                  {p.Offer.Title} · {t.Percent}%
+                </h2>
+                <span className="text-primary">{p.Status}</span>
+              </div>
+              {p.Claimed ? (
+                <p>
+                  Credited {format(p.Bonus)} USDC to Spot on{" "}
+                  {new Date(p.Claimed).toLocaleString()}
+                </p>
+              ) : (
+                <>
+                  <p>
+                    Deposit range {format(t.Min)}–{format(t.Max)}{" "}
+                    {p.Offer.Asset} · Qualifying deposit {format(p.Deposit)} ·
+                    Bonus {format(p.Bonus)} USDC
+                  </p>
+                  <progress
+                    className="w-full accent-primary"
+                    value={Number(p.Volume)}
+                    max={Number(t.Volume)}
+                  />
+                  <p>
+                    {format(p.Volume)} / {format(t.Volume)} BI2XUSD futures
+                    volume
+                  </p>
+                  <p>
+                    {p.ClaimBy ? "Claim deadline" : "Trading deadline"} ·{" "}
+                    {new Date(p.ClaimBy || p.TradeBy).toLocaleString()}
+                  </p>
+                  {p.Status === "Ready to claim" && (
+                    <Button
+                      disabled={busy}
+                      onClick={() => act("claim", p.Offer)}
+                    >
+                      Claim {format(p.Bonus)} USDC
+                    </Button>
+                  )}
+                </>
+              )}
+            </article>
+          );
+        })}
+      </div>
+      {!history && (
+        <>
+          <div className="space-y-2">
+            <h2 className="text-xl font-semibold">
+              Available offers · {available.length}
+            </h2>
+            {available.length ? (
+              <p className="text-sm text-muted-foreground">
+                Choose one tier per campaign. The same qualifying deposit and
+                futures trades can count toward multiple active campaigns.
               </p>
             ) : (
-              <>
-                <p>
-                  Deposit range {format(t.Min)}–{format(t.Max)} {p.Offer.Asset}{" "}
-                  · Qualifying deposit {format(p.Deposit)} · Bonus{" "}
-                  {format(p.Bonus)} USDC
-                </p>
-                <progress
-                  className="w-full accent-primary"
-                  value={Number(p.Volume)}
-                  max={Number(t.Volume)}
-                />
-                <p>
-                  {format(p.Volume)} / {format(t.Volume)} BI2XUSD futures volume
-                </p>
-                <p>
-                  {p.ClaimBy ? "Claim deadline" : "Trading deadline"} ·{" "}
-                  {new Date(p.ClaimBy || p.TradeBy).toLocaleString()}
-                </p>
-                {p.Status === "Ready to claim" && (
-                  <Button disabled={busy} onClick={() => act("claim", p.Offer)}>
-                    Claim {format(p.Bonus)} USDC
-                  </Button>
-                )}
-              </>
+              <p>No more offers available right now.</p>
             )}
-          </article>
-        );
-      })}
-      {offer && !entries.some((p) => p.Offer.ID === offer.ID) ? (
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold">{offer.Title}</h2>
-          <p className="flex items-center gap-2">
-            <CalendarDays size={18} />
-            Sign up and activate from {offer.Start} through {offer.End} UTC
-          </p>
-          <p>
-            Deposit and reach the trading target within {offer.TradeDays} days
-            of activation. Claim within {offer.ClaimDays} days of reaching the
-            target. Miss either deadline and the reward expires.
-          </p>
-          {!data.joined && (
-            <p className="text-primary">
-              {data.joined === false
-                ? "This account is outside the signup window."
-                : "Sign in with your wallet to activate an offer."}
-            </p>
-          )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            {offer.Tiers.map((t, i) => (
-              <article
-                key={i}
-                className="space-y-3 rounded-xl border bg-card p-6"
-              >
-                <h3 className="text-2xl font-bold text-primary">
-                  {t.Percent}% USDC bonus
-                </h3>
-                <p>
-                  Deposit {format(t.Min)}–{format(t.Max)} {offer.Asset}
-                </p>
-                <p>Futures target · {format(t.Volume)} BI2XUSD</p>
-                <Button
-                  disabled={!data.joined || busy}
-                  onClick={() => act("activate", offer, i)}
-                >
-                  Activate offer
-                </Button>
-              </article>
-            ))}
           </div>
-        </section>
-      ) : (
-        !entries.length && <p>No active offers right now.</p>
+          {available.map((o) => {
+            const eligible = data.eligible?.[o.ID];
+            return (
+              <section
+                key={o.ID}
+                className="rounded-2xl border bg-card shadow-sm overflow-hidden"
+              >
+                <header className="p-5 sm:px-6 flex flex-wrap gap-3 items-center justify-between border-b">
+                  <h3 className="font-semibold text-lg flex items-center gap-3">
+                    <span className="rounded-xl bg-primary/10 p-2 text-primary">
+                      <Gift size={21} />
+                    </span>
+                    {o.Title}
+                  </h3>
+                  <span className="flex gap-2 items-center text-xs text-muted-foreground">
+                    <CalendarDays size={15} />
+                    Sign up and activate · {o.Start} – {o.End} UTC
+                  </span>
+                </header>
+                <div className="p-5 sm:p-6 grid gap-4 md:grid-cols-2">
+                  {o.Tiers.map((t, i) => (
+                    <article
+                      key={i}
+                      className="rounded-xl border bg-gradient-to-br from-primary/5 to-transparent p-5 space-y-4 only:col-span-full"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h4 className="text-primary text-3xl font-bold">
+                          {format(t.Percent)}%{" "}
+                          <span className="text-base">bonus</span>
+                        </h4>
+                        <span className="text-sm font-semibold text-emerald-600">
+                          Up to{" "}
+                          {format(
+                            String(
+                              Math.floor(
+                                Number(t.Max) * Number(t.Percent) * 10000,
+                              ) / 1e6,
+                            ),
+                          )}{" "}
+                          USDC
+                        </span>
+                      </div>
+                      <dl className="text-sm space-y-3">
+                        <div className="flex flex-wrap justify-between gap-1">
+                          <dt className="text-muted-foreground">
+                            First qualifying deposit
+                          </dt>
+                          <dd className="font-semibold">
+                            {format(t.Min)} – {format(t.Max)} {o.Asset}
+                          </dd>
+                        </div>
+                        <div className="flex flex-wrap justify-between gap-1">
+                          <dt className="text-muted-foreground">
+                            Futures volume
+                          </dt>
+                          <dd className="font-semibold">
+                            {format(t.Volume)} BI2XUSD
+                          </dd>
+                        </div>
+                      </dl>
+                      {eligible === true && (
+                        <Button
+                          className="w-full"
+                          disabled={busy}
+                          onClick={() => act("activate", o, i)}
+                        >
+                          Activate {format(t.Percent)}% offer
+                        </Button>
+                      )}
+                    </article>
+                  ))}
+                </div>
+                <footer className="px-6 pb-5 text-sm text-muted-foreground space-y-2">
+                  {eligible !== true && (
+                    <p className="font-medium text-primary">
+                      {eligible === false
+                        ? "Your account was created outside this window."
+                        : "Sign in with your wallet to activate an offer."}
+                    </p>
+                  )}
+                  <p>
+                    Deposit and trade within {o.TradeDays} days of activation.
+                    Claim within {o.ClaimDays} days of reaching the target or
+                    the voucher expires.
+                  </p>
+                  <details>
+                    <summary className="cursor-pointer text-foreground">
+                      Qualifying activity
+                    </summary>
+                    <p className="mt-2">{rules}</p>
+                  </details>
+                </footer>
+              </section>
+            );
+          })}
+        </>
       )}
     </>
   );
@@ -361,17 +532,7 @@ export default function Rewards({ admin = false }: { admin?: boolean }) {
   return (
     <Layout>
       <main className="mx-auto max-w-6xl px-4 py-8 space-y-6">
-        <header className="rounded-2xl border bg-gradient-to-r from-primary/10 to-violet-500/5 p-6">
-          <h1 className="text-3xl font-bold flex items-center gap-3">
-            <Gift className="text-primary" />
-            {admin ? "Manage rewards" : "Rewards"}
-          </h1>
-          <p className="mt-2 text-muted-foreground">
-            {admin
-              ? "Set signup dates, deposit tiers and trading targets."
-              : "Explore deposit offers and track your futures trading progress."}
-          </p>
-        </header>
+        {admin && <h1 className="text-3xl font-bold">Manage rewards</h1>}
         {query.isLoading ? (
           "Loading rewards…"
         ) : query.isError || !query.data ? (
@@ -379,7 +540,7 @@ export default function Rewards({ admin = false }: { admin?: boolean }) {
             Unable to load rewards. Retry
           </Button>
         ) : admin ? (
-          <Editor initial={query.data.offer} />
+          <Manager offers={query.data.offers} refresh={query.refetch} />
         ) : (
           <Details
             key={wallet.userId}

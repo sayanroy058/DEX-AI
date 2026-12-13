@@ -342,6 +342,8 @@ export type RewardOffer = {
   Tiers: RewardTier[];
 };
 export type RewardResult = {
+  offers: RewardOffer[];
+  eligible?: Record<string, boolean>;
   offer?: RewardOffer;
   joined?: boolean;
   entries?: {
