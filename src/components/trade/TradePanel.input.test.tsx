@@ -1,0 +1,32 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { TradePanel } from "./TradePanel";
+import type { useOrders } from "@/lib/useOrders";
+
+vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }] }) }));
+vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ quoteCurrency: "BI2XUSD", takerFeePct: "0", lotSize: "0.001", tickSize: "0.01", maxLeverage: 10 }) }));
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+
+describe("trade order inputs", () => {
+  it("keeps the form mounted and preserves numeric typing and deletion", () => {
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    const size = screen.getByRole("textbox", { name: "Custom order size" });
+    for (const value of ["", "1", "12", "12.", "12.3", "12.", "12", ""]) {
+      fireEvent.change(size, { target: { value } });
+      expect(size).toHaveValue(value);
+    }
+    fireEvent.change(size, { target: { value: "12a.3 4" } });
+    expect(size).toHaveValue("12.34");
+    const price = screen.getByRole("textbox", { name: "Order price" });
+    fireEvent.change(price, { target: { value: "1a2..3 " } });
+    expect(price).toHaveValue("12.3");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Enable take profit" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Enable stop loss" }));
+    for (const label of ["Take profit price", "Stop loss price", "Take profit percent", "Stop loss percent"]) {
+      const input = screen.getByRole("textbox", { name: label });
+      fireEvent.change(input, { target: { value: "2a.5 " } });
+      expect(input).toHaveValue("2.5");
+    }
+  });
+});

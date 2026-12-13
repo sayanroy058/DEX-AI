@@ -22,6 +22,8 @@ export type MarketMode = "spot" | "futures" | "options";
 type MarginMode = "isolated" | "cross";
 type OptionType = "call" | "put";
 
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
 // Manual numeric inputs: keep digits and a single decimal point only.
 function sanitizeDecimal(value: string): string {
   const stripped = value.replace(/[^0-9.]/g, "");
@@ -539,7 +541,6 @@ export function TradePanel({
   const longLabel = isSpot || isOptions ? "Buy" : "Long";
   const shortLabel = isSpot || isOptions ? "Sell" : "Short";
   const moreOrders = ["OCO", "Trailing Stop", "TWAP", "Iceberg"];
-  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
   const setLeverageValue = (value: number) => {
     if (!isIsolatedMargin) return;
     const next = Math.round(clamp(value, 1, marketMetadata?.maxLeverage || 1));
