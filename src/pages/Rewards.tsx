@@ -1,6 +1,15 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Gift, CalendarDays } from "lucide-react";
+import {
+  Gift,
+  CalendarDays,
+  Check,
+  Lock,
+  Clock,
+  ArrowRight,
+  Wallet,
+  TrendingUp,
+} from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { AdminLayout } from "@/components/admin/AdminLayout";
 import { Button } from "@/components/ui/button";
@@ -255,6 +264,181 @@ function Editor({
   );
 }
 
+type Entry = NonNullable<RewardResult["entries"]>[number];
+
+function DepositTracker({
+  entry: p,
+  busy,
+  claim,
+}: {
+  entry: Entry;
+  busy: boolean;
+  claim: () => void;
+}) {
+  const o = p.Offer,
+    t = o.Tiers[p.Tier];
+  const ready = p.Status === "Ready to claim";
+  const deposited = Number(p.Deposit) > 0;
+  const current = ready ? 2 : deposited ? 1 : 0;
+  const volume = Number(p.Volume),
+    target = Number(t.Volume);
+  const percent = ready
+    ? 100
+    : Math.min(99.99, Math.floor((volume / target) * 10000) / 100);
+  const deadline = new Date(ready ? p.ClaimBy! : p.TradeBy);
+  const steps = [
+    {
+      label: "Deposit",
+      icon: Wallet,
+      value: deposited
+        ? format(p.Deposit) + " " + o.Asset
+        : format(t.Min) + " – " + format(t.Max) + " " + o.Asset,
+      hint: deposited
+        ? "Confirmed on-chain"
+        : "First qualifying on-chain deposit",
+    },
+    {
+      label: "Trade futures",
+      icon: TrendingUp,
+      value: format(p.Volume) + " / " + format(t.Volume),
+      hint: "BI2XUSD filled volume",
+    },
+    {
+      label: "Claim",
+      icon: Gift,
+      value: deposited
+        ? format(p.Bonus) + " USDC"
+        : format(t.Percent) + "% bonus",
+      hint: ready
+        ? "Claim to your Spot wallet"
+        : "Unlock after the trading target",
+    },
+  ];
+  return (
+    <article className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-5 sm:px-7">
+        <div className="flex items-center gap-3">
+          <span className="rounded-xl bg-primary/10 p-3 text-primary">
+            <Gift size={22} />
+          </span>
+          <div>
+            <h2 className="font-semibold text-lg">{o.Title}</h2>
+            <p className="text-sm text-muted-foreground">
+              {format(t.Percent)}% deposit bonus
+            </p>
+          </div>
+        </div>
+        <span className="rounded-full bg-primary/10 px-3 py-1 text-sm font-medium text-primary">
+          Step {current + 1} of 3 · {p.Status}
+        </span>
+      </header>
+      <ol className="grid gap-6 p-5 sm:p-7 md:grid-cols-[1fr_1.4fr_1fr]">
+        {steps.map(({ label, icon: Icon, value, hint }, i) => {
+          const done = i < current,
+            locked = i > current;
+          return (
+            <li
+              key={label}
+              aria-current={i === current ? "step" : undefined}
+              className="min-w-0"
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <span
+                  className={
+                    "grid h-8 w-8 shrink-0 place-items-center rounded-full " +
+                    (done
+                      ? "bg-emerald-500 text-white"
+                      : locked
+                        ? "bg-muted text-muted-foreground"
+                        : "bg-primary text-primary-foreground ring-4 ring-primary/10")
+                  }
+                >
+                  {done ? (
+                    <Check size={17} />
+                  ) : locked ? (
+                    <Lock size={15} />
+                  ) : (
+                    <Icon size={16} />
+                  )}
+                </span>
+                {label}
+                {i < 2 && (
+                  <span
+                    className={
+                      "mx-2 hidden h-0.5 flex-1 md:block " +
+                      (done ? "bg-emerald-400" : "bg-border")
+                    }
+                  />
+                )}
+              </div>
+              <div className="mt-3 flex flex-wrap items-baseline justify-between gap-1">
+                <p
+                  className={
+                    "font-semibold tabular-nums break-all " +
+                    (locked ? "text-muted-foreground" : "text-foreground")
+                  }
+                >
+                  {value}
+                </p>
+                {i === 1 && deposited && (
+                  <span className="text-sm font-semibold text-primary">
+                    {percent}%
+                  </span>
+                )}
+              </div>
+              {i === 1 && (
+                <div
+                  role="progressbar"
+                  aria-label="Futures trading volume"
+                  aria-valuenow={percent}
+                  className="my-2 h-2 overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{ width: percent + "%" }}
+                  />
+                </div>
+              )}
+              <p className="mt-1 text-sm text-muted-foreground">
+                {locked ? "Locked · " : ""}
+                {hint}
+              </p>
+              {i === 1 && current === 1 && (
+                <p className="mt-1 text-sm text-primary">
+                  {format(String(Math.max(0, target - volume)))} BI2XUSD
+                  remaining
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <footer className="flex flex-wrap items-center justify-between gap-4 border-t bg-muted/30 px-5 py-4 sm:px-7">
+        <span className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Clock size={16} />
+          {ready ? "Claim" : "Complete trading"} by{" "}
+          {deadline.toLocaleString(undefined, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          })}
+        </span>
+        {ready ? (
+          <Button disabled={busy} onClick={claim}>
+            Claim {format(p.Bonus)} USDC
+          </Button>
+        ) : (
+          <Button asChild>
+            <a href={deposited ? "/trade" : "/portfolio"}>
+              {deposited ? "Go to trade" : "Go to portfolio"}
+              <ArrowRight size={16} className="ml-2" />
+            </a>
+          </Button>
+        )}
+      </footer>
+    </article>
+  );
+}
+
 function Details({
   data,
   refresh,
@@ -298,32 +482,12 @@ function Details({
   }
   return (
     <>
-      <section className="relative isolate overflow-hidden rounded-3xl bg-gradient-to-br from-blue-700 via-indigo-600 to-violet-600 p-6 sm:p-9 text-white">
-        <Gift
-          aria-hidden
-          className="absolute -right-4 -bottom-12 -z-10 rotate-12 opacity-10"
-          size={240}
-          strokeWidth={1.3}
-        />
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
-          Rewards
-        </h1>
-        <p className="mt-2 text-indigo-50">
-          Activate multiple offers and earn USDC for your Spot wallet.
+      <header>
+        <h1 className="text-3xl font-bold tracking-tight">Rewards</h1>
+        <p className="mt-1 text-muted-foreground">
+          Track your offers and claim USDC in your Spot wallet.
         </p>
-        <ol className="mt-6 grid grid-cols-2 sm:flex gap-3 sm:gap-6 text-sm font-medium">
-          {["Activate", "Deposit", "Trade futures", "Claim USDC"].map(
-            (step, i) => (
-              <li key={step} className="flex items-center gap-2">
-                <span className="grid place-items-center rounded-full bg-white/20 h-6 w-6">
-                  {i + 1}
-                </span>
-                {step}
-              </li>
-            ),
-          )}
-        </ol>
-      </section>
+      </header>
       <div className="flex gap-6 border-b">
         {[false, true].map((h) => (
           <button
@@ -346,64 +510,38 @@ function Details({
           {error}
         </p>
       )}
-      {!history && active.length > 0 && (
-        <h2 className="text-xl font-semibold">My rewards · {active.length}</h2>
-      )}
       {history && !past.length && <p>No claimed or expired rewards yet.</p>}
-      <div className="grid gap-4 md:grid-cols-2 empty:hidden">
-        {(history ? past : active).map((p) => {
-          const t = p.Offer.Tiers[p.Tier];
-          return (
-            <article
-              key={p.Offer.ID}
-              className="space-y-3 rounded-xl border bg-card p-5"
-            >
+      {history
+        ? past.map((p) => (
+            <article key={p.Offer.ID} className="rounded-xl border bg-card p-5">
               <div className="flex flex-wrap justify-between gap-2 font-semibold">
                 <h2>
-                  {p.Offer.Title} · {t.Percent}%
+                  {p.Offer.Title} · {format(p.Offer.Tiers[p.Tier].Percent)}%
                 </h2>
-                <span className="text-primary">{p.Status}</span>
+                <span>{p.Status}</span>
               </div>
-              {p.Claimed ? (
-                <p>
-                  Credited {format(p.Bonus)} USDC to Spot on{" "}
-                  {new Date(p.Claimed).toLocaleString()}
-                </p>
-              ) : (
-                <>
-                  <p>
-                    Deposit range {format(t.Min)}–{format(t.Max)}{" "}
-                    {p.Offer.Asset} · Qualifying deposit {format(p.Deposit)} ·
-                    Bonus {format(p.Bonus)} USDC
-                  </p>
-                  <progress
-                    className="w-full accent-primary"
-                    value={Number(p.Volume)}
-                    max={Number(t.Volume)}
-                  />
-                  <p>
-                    {format(p.Volume)} / {format(t.Volume)} BI2XUSD futures
-                    volume
-                  </p>
-                  <p>
-                    {p.ClaimBy ? "Claim deadline" : "Trading deadline"} ·{" "}
-                    {new Date(p.ClaimBy || p.TradeBy).toLocaleString()}
-                  </p>
-                  {p.Status === "Ready to claim" && (
-                    <Button
-                      disabled={busy}
-                      onClick={() => act("claim", p.Offer)}
-                    >
-                      Claim {format(p.Bonus)} USDC
-                    </Button>
-                  )}
-                </>
-              )}
+              <p className="mt-2 text-sm text-muted-foreground">
+                {p.Claimed
+                  ? format(p.Bonus) +
+                    " USDC credited to Spot · " +
+                    new Date(p.Claimed).toLocaleString()
+                  : format(p.Volume) +
+                    " / " +
+                    format(p.Offer.Tiers[p.Tier].Volume) +
+                    " BI2XUSD traded · " +
+                    new Date(p.ClaimBy || p.TradeBy).toLocaleString()}
+              </p>
             </article>
-          );
-        })}
-      </div>
-      {!history && (
+          ))
+        : active.map((p) => (
+            <DepositTracker
+              key={p.Offer.ID}
+              entry={p}
+              busy={busy}
+              claim={() => act("claim", p.Offer)}
+            />
+          ))}
+      {!history && (available.length > 0 || !active.length) && (
         <>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold">
