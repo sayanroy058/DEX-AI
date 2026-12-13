@@ -41,7 +41,7 @@ export default function Landing() {
           <span className="font-bold text-lg tracking-tight text-foreground">BitDx</span>
         </Link>
 
-        <nav className="hidden md:flex items-center gap-4 lg:gap-6 xl:gap-8 text-sm text-muted-foreground whitespace-nowrap">
+        <nav className="hidden min-[1280px]:flex items-center gap-4 2xl:gap-6 text-sm text-muted-foreground whitespace-nowrap">
           <Link to="/trade" className="hover:text-foreground transition-colors">Trade</Link>
           <Link to="/trading-bots" className="hover:text-foreground transition-colors">Bots</Link>
           <Link to="/markets" className="hover:text-foreground transition-colors">Market</Link>
@@ -52,6 +52,7 @@ export default function Landing() {
           <Link to="/token" className="hover:text-foreground transition-colors">Token</Link>
           <Link to="/staking" className="hover:text-foreground transition-colors">Staking</Link>
           <Link to="/sip" className="hover:text-foreground transition-colors">SIP/SWP</Link>
+          <Link to="/rewards" className="hover:text-foreground transition-colors">Rewards</Link>
         </nav>
 
         <div className="flex items-center gap-2">
@@ -92,7 +93,7 @@ export default function Landing() {
           )}
           <button
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="md:hidden p-2 text-muted-foreground hover:text-foreground transition-colors"
+            className="min-[1280px]:hidden p-2 text-muted-foreground hover:text-foreground transition-colors"
           >
             {mobileMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
           </button>
@@ -100,7 +101,7 @@ export default function Landing() {
       </header>
 
       {mobileMenuOpen && (
-        <div className="md:hidden fixed inset-x-0 top-16 bg-card/95 backdrop-blur-lg border-b border-border z-40 py-6 px-6 flex flex-col gap-4">
+        <div className="min-[1280px]:hidden fixed inset-x-0 top-16 bg-card/95 backdrop-blur-lg border-b border-border z-40 py-6 px-6 flex flex-col gap-4">
           <Link to="/trade" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Trade</Link>
           <Link to="/trading-bots" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Bots</Link>
           <Link to="/markets" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Market</Link>
@@ -111,6 +112,7 @@ export default function Landing() {
           <Link to="/token" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Token</Link>
           <Link to="/staking" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Staking</Link>
           <Link to="/sip" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>SIP/SWP</Link>
+          <Link to="/rewards" className="text-muted-foreground hover:text-foreground font-medium py-2 border-b border-border/60" onClick={() => setMobileMenuOpen(false)}>Rewards</Link>
         </div>
       )}
 
@@ -683,6 +685,7 @@ export default function Landing() {
               <Link to="/p2p" className="block hover:text-primary transition-colors">P2P</Link>
               <Link to="/token" className="block hover:text-primary transition-colors">Token</Link>
               <Link to="/sip" className="block hover:text-primary transition-colors">SIP/SWP</Link>
+              <Link to="/rewards" className="block hover:text-primary transition-colors">Rewards</Link>
             </div>
           </div>
 

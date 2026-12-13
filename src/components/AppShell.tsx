@@ -22,6 +22,7 @@ const navItems = [
   { to: "/token", icon: Coins, label: "Token" },
   { to: "/staking", icon: Lock, label: "Staking" },
   { to: "/sip", icon: CalendarClock, label: "SIP/SWP" },
+  { to: "/rewards", icon: Gift, label: "Rewards" },
 ];
 
 // Warm the lazy route chunk on hover/focus so the click doesn't wait on it.

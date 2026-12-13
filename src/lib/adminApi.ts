@@ -327,3 +327,31 @@ export function addBI2XAllocationHistory(category: string, amount: string, note?
     body: JSON.stringify({ category, amount, note, date }),
   });
 }
+
+export type RewardTier = Record<"Min" | "Max" | "Percent" | "Volume", string>;
+export type RewardOffer = {
+  Title: string;
+  Start: string;
+  End: string;
+  Deadline: string;
+  Asset: string;
+  Published: boolean;
+  Revision: number;
+  Tiers: RewardTier[];
+};
+export type RewardResult = {
+  offer?: RewardOffer;
+  today?: string;
+  joined?: boolean;
+  deposit?: string;
+  volume?: string;
+  target?: string;
+  bonus?: string;
+  unlocked?: boolean;
+};
+export function getRewards(admin: boolean) {
+  return adminReq<RewardResult>(admin ? "/admin/rewards" : "/rewards", admin ? {} : { credentials: "include" });
+}
+export function saveRewards(offer: RewardOffer) {
+  return adminReq<RewardOffer>("/admin/rewards", { method: "POST", body: JSON.stringify(offer) });
+}

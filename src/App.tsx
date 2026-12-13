@@ -38,6 +38,7 @@ const Token = lazy(() => import("./pages/Token.tsx"));
 const Staking = lazy(() => import("./pages/Staking.tsx"));
 const Refer = lazy(() => import("./pages/Refer.tsx"));
 const SIP = lazy(() => import("./pages/SIP.tsx"));
+const Rewards = lazy(() => import("./pages/Rewards"));
 const FeeTierSubscription = lazy(() => import("./pages/FeeTierSubscription.tsx"));
 const Prediction = lazy(() => import("./pages/Prediction.tsx"));
 const PredictionMarketDetail = lazy(() => import("./pages/PredictionMarketDetail.tsx"));
@@ -169,6 +170,7 @@ const App = () => {
           <Route path="/affiliate" element={<Affiliate />} />
           <Route path="/support" element={<Support />} />
           <Route path="/sip" element={<SIP />} />
+          <Route path="/rewards" element={<Rewards />} />
           <Route path="/fee-tiers" element={<FeeTierSubscription />} />
           <Route path="/prediction" element={<Prediction />} />
           <Route path="/prediction/orders" element={<PredictionOrders />} />
@@ -180,6 +182,7 @@ const App = () => {
             <Route path="/admin/market-makers/pnl" element={<AdminMarketMakerPnl />} />
             <Route path="/admin/market-makers/spread" element={<AdminSpreadControl />} />
             <Route path="/admin/fees" element={<AdminFeeControl />} />
+            <Route path="/admin/rewards" element={<Rewards admin />} />
             <Route path="/admin/swap-pool" element={<AdminSwapPool />} />
             <Route path="/admin/affiliate-links" element={<AdminAffiliateLinks />} />
             <Route path="/admin/fee-revenue" element={<AdminFeeRevenue />} />
