@@ -14,6 +14,7 @@ import { useOrders } from "@/lib/useOrders";
 import { getOptionChain, OptionChainEntry, submitAttachedOrder, SubmitOrderParams } from "@/lib/apiClient";
 import { useWallet } from "@/lib/useWallet";
 import { useMarketMetadata } from "@/lib/useMarketMetadata";
+import { useIndexPrice } from "@/lib/useIndexPrice";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 export type Side = "buy" | "sell";
@@ -66,6 +67,7 @@ export function TradePanel({
   // market behind it.
   const hasSpotMarket = registeredSpotSymbols().some((s) => s.symbol.split("-")[0] === baseAsset);
   const marketMetadata = useMarketMetadata(symbol);
+  const indexPrice = useIndexPrice(baseAsset);
   // Splitting the display symbol (e.g. "BTC-PERP") gave "PERP" as the quote
   // asset for every futures market — marketMetadata.quoteCurrency is the
   // backend's actual answer (now BI2XUSD for both spot and futures) and is
@@ -287,9 +289,16 @@ export function TradePanel({
   // liquidation.Engine.checkIsolated: this formula is the exact algebraic
   // solve of the real trigger condition, not an approximation.
   const mmr = Number(marketMetadata?.maintenanceMarginRatePct ?? 0) / 100;
+  const limitEntry = Number(limitPrice);
+  const hasLivePrice = Number.isFinite(price) && price > 0;
+  const hasFreshIndex = indexPrice?.base === baseAsset && indexPrice.fresh && indexPrice.lastPrice > 0;
+  const entryReference = orderType === "limit"
+    ? (Number.isFinite(limitEntry) && limitEntry > 0 ? limitEntry : 0)
+    : hasLivePrice ? price : hasFreshIndex ? indexPrice.lastPrice : 0;
+  const hasMarginRate = marketMetadata?.maintenanceMarginRatePct != null && Number.isFinite(mmr) && mmr >= 0 && mmr < 1;
   const liqPrice = side === "buy"
-    ? (price * (1 - 1 / effLeverage)) / (1 - mmr)
-    : (price * (1 + 1 / effLeverage)) / (1 + mmr);
+    ? (entryReference * (1 - 1 / effLeverage)) / (1 - mmr)
+    : (entryReference * (1 + 1 / effLeverage)) / (1 + mmr);
   // At leverage 1 (full notional posted as margin, no borrowing), a long's
   // liq price formula above collapses to exactly entry*(1-1/1)/(1-MMR) = 0 —
   // verified against the backend's real trigger condition directly (not
@@ -300,7 +309,7 @@ export function TradePanel({
   // if extreme, risk) rather than its true meaning: this position has no
   // liquidation risk at all at 1x. hasLiquidationRisk gates the display so
   // the UI says so directly instead of showing a misleading "$0.00000000".
-  const hasLiquidationRisk = effLeverage > 1;
+  const hasLiquidationRisk = effLeverage > 1 || side === "sell";
   const fee = orderValue * feeRate;
   const orderValueLabel = orderValue > 0 && orderValue < 1
     ? `$${orderValue.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
@@ -889,13 +898,7 @@ export function TradePanel({
         {!isOptions && !isSpotSell && (
           <div className="space-y-1.5 pt-1.5 border-t border-border/50">
             <span className="text-xs font-semibold">TP/SL (optional)</span>
-            {/* Last column widened from a fixed 48px to minmax(64px,auto):
-                the percent box itself is 48px (w-12), but the +/- sign and
-                "%" label sitting either side of it need room too, so a
-                48px track was clipping the % label off the edge of the
-                panel. The price column shrank slightly (0.8fr -> 0.7fr,
-                88px -> 72px floor) to make room without widening the panel. */}
-            <div className="grid grid-cols-[auto_1fr_minmax(72px,0.7fr)_minmax(64px,auto)] items-center gap-2">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_minmax(88px,auto)] items-center gap-1.5">
               <input
                 type="checkbox"
                 checked={tpEnabled}
@@ -921,13 +924,13 @@ export function TradePanel({
                       setTp(percentToTpPrice(pct).toFixed(2));
                     }
                   }}
-                  className="h-7 w-12 rounded-md font-mono text-xs text-buy px-1 text-right"
+                  className="h-7 w-16 min-w-0 rounded-md font-mono text-xs text-buy px-1 text-right"
                   aria-label="Take profit percent"
                 />
                 <span className="text-xs text-buy font-mono">%</span>
               </div>
             </div>
-            <div className="grid grid-cols-[auto_1fr_minmax(72px,0.7fr)_minmax(64px,auto)] items-center gap-2">
+            <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_minmax(88px,auto)] items-center gap-1.5">
               <input
                 type="checkbox"
                 checked={slEnabled}
@@ -953,7 +956,7 @@ export function TradePanel({
                       setSl(percentToSlPrice(pct).toFixed(2));
                     }
                   }}
-                  className="h-7 w-12 rounded-md font-mono text-xs text-sell px-1 text-right"
+                  className="h-7 w-16 min-w-0 rounded-md font-mono text-xs text-sell px-1 text-right"
                   aria-label="Stop loss percent"
                 />
                 <span className="text-xs text-sell font-mono">%</span>
@@ -988,8 +991,8 @@ export function TradePanel({
             {isFutures && <Row label="Margin" value={`$${margin.toFixed(2)}`} />}
             {isFutures && (
               <Row
-                label={<span className="flex items-center gap-1"><Shield className="h-3 w-3" />Liq. price</span>}
-                value={hasLiquidationRisk ? `$${formatPrice(liqPrice)}` : "No risk at 1x"}
+                label={<span className="flex items-center gap-1"><Shield className="h-3 w-3" />Est. liq. price{orderType === "market" && !hasLivePrice && hasFreshIndex ? " (index)" : ""}</span>}
+                value={!entryReference || !hasMarginRate || !Number.isFinite(liqPrice) ? "Unavailable" : hasLiquidationRisk ? `$${formatPrice(liqPrice)}` : "No risk at 1x"}
                 valueClass="text-warning"
               />
             )}

@@ -5,7 +5,8 @@ import { TradePanel } from "./TradePanel";
 import type { useOrders } from "@/lib/useOrders";
 
 vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }] }) }));
-vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ quoteCurrency: "BI2XUSD", takerFeePct: "0", lotSize: "0.001", tickSize: "0.01", maxLeverage: 10 }) }));
+vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ quoteCurrency: "BI2XUSD", takerFeePct: "0", lotSize: "0.001", tickSize: "0.01", maxLeverage: 10, maintenanceMarginRatePct: "0.5" }) }));
+vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => ({ base: "BI2X", fresh: true, lastPrice: 100 }) }));
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 describe("trade order inputs", () => {
@@ -28,5 +29,18 @@ describe("trade order inputs", () => {
       fireEvent.change(input, { target: { value: "2a.5 " } });
       expect(input).toHaveValue("2.5");
     }
+  });
+
+  it("uses the index for a market liquidation estimate when the order book has no price", () => {
+    render(<TooltipProvider><TradePanel symbol="BI2X-PERP" price={0} mode="futures" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    expect(screen.getByText(/Est\. liq\. price \(index\)/)).toBeInTheDocument();
+    expect(screen.getByText("$90.452")).toBeInTheDocument();
+  });
+
+  it("uses the entered limit price for the liquidation estimate", () => {
+    render(<TooltipProvider><TradePanel symbol="BI2X-PERP" price={100} mode="futures" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.change(screen.getByRole("textbox", { name: "Order price" }), { target: { value: "200" } });
+    expect(screen.getByText("$180.905")).toBeInTheDocument();
   });
 });
