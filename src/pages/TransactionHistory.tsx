@@ -1,6 +1,6 @@
 import { AppShell } from "@/components/AppShell";
 import { Link } from "react-router-dom";
-import { ArrowLeft, ArrowDownToLine, ArrowUpFromLine, History, Clock, CheckCircle2, XCircle } from "lucide-react";
+import { ArrowLeft, ArrowDownToLine, ArrowUpFromLine, ArrowLeftRight, Gift, History, Clock, CheckCircle2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 import { useCallback, useEffect, useState } from "react";
@@ -26,7 +26,8 @@ const TransactionHistory = () => {
   const load = useCallback(async (page: number, signal: { cancelled: boolean }) => {
     setLoading(true); setError("");
     try {
-      const result = await getWalletTransactions(page, filter === "All" ? "" : filter === "Deposit" ? "deposit" : "withdrawal_request");
+      const kinds: Record<string, string> = { All: "", Deposit: "deposit", Withdraw: "withdrawal_request", Transfer: "transfer", Reward: "reward" };
+      const result = await getWalletTransactions(page, kinds[filter]);
       if (signal.cancelled) return;
       setTransactions(result.transactions); setHasMore(result.hasMore); setOffset(page);
     } catch (e) {
@@ -40,7 +41,7 @@ const TransactionHistory = () => {
     else setLoading(false);
     return () => { signal.cancelled = true; };
   }, [wallet.connected, wallet.userId, load]);
-  const visible = transactions.filter(t => filter === "All" || (filter === "Deposit" ? t.kind === "deposit" : t.kind === "withdrawal_request"));
+  const visible = transactions;
   return (
     <AppShell>
       <div className="max-w-7xl mx-auto p-4 sm:p-6 space-y-4 sm:space-y-6">
@@ -51,14 +52,14 @@ const TransactionHistory = () => {
         </div>
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Transaction History</h1>
-          <p className="text-muted-foreground text-sm mt-1">Every deposit and withdrawal on your account</p>
+          <p className="text-muted-foreground text-sm mt-1">Deposits, withdrawals, wallet transfers and claimed rewards</p>
         </div>
 
         <div className="glass rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-border/50 flex items-center justify-between">
             <h3 className="font-semibold flex items-center gap-2"><History className="h-4 w-4 text-primary" /> All Transactions</h3>
             <div className="flex gap-1">
-              {["All", "Deposit", "Withdraw"].map((f) => (
+              {["All", "Deposit", "Withdraw", "Transfer", "Reward"].map((f) => (
                 <button key={f} onClick={() => setFilter(f)} className={cn("px-2 py-1 text-[10px] rounded", filter === f ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted/40")}>{f}</button>
               ))}
             </div>
@@ -79,13 +80,13 @@ const TransactionHistory = () => {
                 {visible.map(t => (
                   <tr key={t.id} className="border-b border-border/30 hover:bg-muted/20">
                     <td className="px-4 py-3">
-                      <span className={cn("flex items-center gap-1.5 font-medium text-xs", t.kind === "deposit" ? "text-buy" : "text-sell")}>
-                        {t.kind === "deposit" ? <ArrowDownToLine className="h-3 w-3" /> : <ArrowUpFromLine className="h-3 w-3" />}
-                        {t.kind === "deposit" ? "Deposit" : "Withdraw"}
+                      <span className={cn("flex items-center gap-1.5 font-medium text-xs", t.kind === "transfer" ? "text-primary" : t.kind === "withdrawal_request" ? "text-sell" : "text-buy")}>
+                        {t.kind === "transfer" ? <ArrowLeftRight className="h-3 w-3" /> : t.kind === "reward" ? <Gift className="h-3 w-3" /> : t.kind === "deposit" ? <ArrowDownToLine className="h-3 w-3" /> : <ArrowUpFromLine className="h-3 w-3" />}
+                        {t.kind === "transfer" ? `Transfer · ${t.fromArea ?? "—"} → ${t.toArea ?? "—"}` : t.kind === "reward" ? "Reward" : t.kind === "deposit" ? "Deposit" : "Withdraw"}
                       </span>
                     </td>
                     <td className="font-mono font-semibold">{t.token}</td>
-                    <td className={cn("text-right font-mono font-bold", t.kind === "deposit" ? "text-buy" : "text-sell")}>{t.kind === "deposit" ? "+" : "-"}{formatAmount(t.amount)}</td>
+                    <td className={cn("text-right font-mono font-bold", t.kind === "transfer" ? "text-foreground" : t.kind === "withdrawal_request" ? "text-sell" : "text-buy")}>{t.kind === "transfer" ? "" : t.kind === "withdrawal_request" ? "-" : "+"}{formatAmount(t.amount)}</td>
                     <td className="text-right text-xs text-muted-foreground">—</td>
                     <td className="text-right text-xs text-muted-foreground">{new Date(t.createdAt).toLocaleString()}</td>
                     <td className="text-right pr-4">
