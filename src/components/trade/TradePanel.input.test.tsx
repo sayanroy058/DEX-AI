@@ -4,7 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { TradePanel } from "./TradePanel";
 import type { useOrders } from "@/lib/useOrders";
 
-vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }] }) }));
+vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, balancesByArea: { FUTURES: { available: 1000, reserved: 0, total: 1000 } }, balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }] }) }));
 vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ quoteCurrency: "BI2XUSD", takerFeePct: "0", lotSize: "0.001", tickSize: "0.01", maxLeverage: 10, maintenanceMarginRatePct: "0.5" }) }));
 vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => ({ base: "BI2X", fresh: true, lastPrice: 100 }) }));
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

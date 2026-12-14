@@ -26,16 +26,15 @@ describe("depositAssets allowlist", () => {
     expect(isDepositAllowed("ETH", "AVAX")).toBe(false);
   });
 
-  it("only USDC on AVAX is live today — including BI2XUSD/BI2X/USDT on Avalanche itself", () => {
+  it("enables USDC and USDT deposits on Avalanche only", () => {
     expect(isDepositLive("USDC", "AVAX")).toBe(true);
-    // Same chain, different asset — still not live: DexVault only has a
-    // depositToken path for USDC, not for any other asset on any chain.
     expect(isDepositLive("BI2XUSD", "AVAX")).toBe(false);
     expect(isDepositLive("BI2X", "AVAX")).toBe(false);
-    expect(isDepositLive("USDT", "AVAX")).toBe(false);
+    expect(isDepositLive("USDT", "AVAX")).toBe(true);
     // Same asset, different chain — also not live.
     expect(isDepositLive("USDC", "ERC20")).toBe(false);
     expect(isDepositLive("USDC", "Polygon")).toBe(false);
+    expect(isDepositLive("USDT", "ERC20")).toBe(false);
   });
 
   it("exposes exactly the four allowed deposit assets", () => {

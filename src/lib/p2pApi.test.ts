@@ -33,7 +33,7 @@ describe("BI2XUSD P2P amount formatting", () => {
 
   it("calculates the gross quantity needed for a desired net BI2XUSD receipt", () => {
     expect(grossBI2XUSDAmountForNet("1.00")).toBe("1.010101");
-    expect(grossBI2XUSDAmountForNet("4.95")).toBe("4.999999");
+    expect(grossBI2XUSDAmountForNet("4.95")).toBe("5");
     expect(netBI2XUSDAmountAfterBuyerFee("3.50")).toBe("3.465");
   });
 });
