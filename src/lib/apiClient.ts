@@ -685,5 +685,5 @@ export function formatSipAmount(raw: string): string {
 
 export type WalletTransaction = { id: string; kind: string; token: string; amount: string; txHash?: string; status: string; createdAt: string; fromArea?: string; toArea?: string };
 export function getWalletTransactions(offset = 0, kind = "") {
-  return tradeReq<{ transactions: WalletTransaction[]; hasMore: boolean }>(`/wallet/transactions?offset=${offset}&kind=${encodeURIComponent(kind)}`);
+  return tradeReq<{ transactions: WalletTransaction[]; hasMore: boolean }>(`/wallet/transactions?offset=${offset}&kind=${encodeURIComponent(kind)}&include=all`);
 }
