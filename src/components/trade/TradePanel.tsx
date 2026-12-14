@@ -95,7 +95,9 @@ export function TradePanel({
   const quoteBalance = walletState.balances.find((b) => b.asset === quoteAsset)?.available ?? 0;
   const baseBalance = walletState.balances.find((b) => b.asset === baseAsset)?.available ?? 0;
   // Buys spend quote currency; spot sells spend the purchased base asset.
-  const BALANCE = isSpotSell ? baseBalance : quoteBalance;
+  const BALANCE = mode === "futures"
+    ? walletState.balancesByArea.FUTURES?.available ?? 0
+    : isSpotSell ? baseBalance : quoteBalance;
   // Real per-instrument options fee from the engine's /option-chain
   // response (symbol_configs, market=OPTIONS) — previously a hardcoded
   // 0.001 literal disconnected from actual fee configuration. Defaults to
