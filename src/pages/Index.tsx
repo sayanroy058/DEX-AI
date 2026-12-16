@@ -26,6 +26,8 @@ import { getOptionChain, OptionChainEntry } from "@/lib/apiClient";
 // ─── Default sizes ────────────────────────────────────────────────────────────
 const DEFAULT_COL_SIZES = [14, 66, 20];
 const DEFAULT_DESKTOP_ROW_SIZES = [65, 35];
+const DESKTOP_UPPER_ROW_MIN = 32;
+const DESKTOP_LOWER_ROW_MIN = 18;
 const DESKTOP_ROW_DIVIDER = "h-1.5 shrink-0";
 const COLLAPSED_LEFT_SIZE = 3;
 
@@ -628,6 +630,59 @@ function ResultRow({ label, value, valueClass }: { label: string; value: string;
   );
 }
 
+// The right grip resizes the existing center PanelGroup rather than creating
+// a second split. Both columns still render from the same row weights.
+function DesktopOrderBookResizeHandle({ upper, onResize }: { upper: number; onResize: (size: number) => void }) {
+  const drag = useRef<{ pointerId: number; startY: number; startSize: number; height: number } | null>(null);
+
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      aria-label="Resize Buy/Sell and Order Book panels"
+      aria-orientation="horizontal"
+      aria-valuemin={DESKTOP_UPPER_ROW_MIN}
+      aria-valuemax={100 - DESKTOP_LOWER_ROW_MIN}
+      aria-valuenow={Math.round(upper)}
+      title="Drag to resize Buy/Sell and Order Book"
+      className={cn(DESKTOP_ROW_DIVIDER, "group flex touch-none select-none items-center justify-center cursor-row-resize focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring")}
+      onPointerDown={(event) => {
+        if (event.button !== 0 || drag.current) return;
+        const handle = event.currentTarget;
+        const height = (handle.parentElement?.getBoundingClientRect().height ?? 0) - handle.getBoundingClientRect().height;
+        if (height <= 0) return;
+        drag.current = { pointerId: event.pointerId, startY: event.clientY, startSize: upper, height };
+        handle.focus({ preventScroll: true });
+        handle.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      }}
+      onPointerMove={(event) => {
+        const start = drag.current;
+        if (start?.pointerId === event.pointerId) {
+          onResize(start.startSize + (event.clientY - start.startY) / start.height * 100);
+        }
+      }}
+      onLostPointerCapture={(event) => {
+        if (drag.current?.pointerId === event.pointerId) drag.current = null;
+      }}
+      onKeyDown={(event) => {
+        let next: number;
+        switch (event.key) {
+          case "ArrowUp": next = upper - 10; break;
+          case "ArrowDown": next = upper + 10; break;
+          case "Home": next = DESKTOP_UPPER_ROW_MIN; break;
+          case "End": next = 100 - DESKTOP_LOWER_ROW_MIN; break;
+          default: return;
+        }
+        event.preventDefault();
+        onResize(next);
+      }}
+    >
+      <div className="h-0.5 w-10 rounded bg-border/70 transition-colors group-hover:bg-primary group-active:bg-primary" />
+    </div>
+  );
+}
+
 interface RightColumnProps {
   symbol: string;
   price: number;
@@ -647,6 +702,7 @@ interface RightColumnProps {
     sizes: number[];
     orderBookOpen: boolean;
     toggleOrderBook: () => void;
+    resizeUpper: (size: number) => void;
   };
 }
 
@@ -855,7 +911,7 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div className="min-h-0 overflow-hidden" style={{ flex: `${upper} 1 0px` }}>{tradeForm}</div>
-        <div aria-hidden="true" className={DESKTOP_ROW_DIVIDER} />
+        <DesktopOrderBookResizeHandle upper={upper} onResize={desktopRows.resizeUpper} />
         <div className="min-h-0 overflow-hidden" style={{ flex: `${lower} 1 0px` }}>{orderBook}</div>
       </div>
     );
@@ -1072,6 +1128,10 @@ const Index = () => {
     onDrop: handleDrop,
   };
 
+  const resizeDesktopUpperRow = useCallback((size: number) => {
+    chartPanelRef.current?.resize(Math.min(100 - DESKTOP_LOWER_ROW_MIN, Math.max(DESKTOP_UPPER_ROW_MIN, size)));
+  }, []);
+
   const resetLayout = useCallback(() => {
     setSlots(["marketList", "chart", "positions"]);
     setCollapsed(false);
@@ -1173,10 +1233,10 @@ const Index = () => {
 
           {/* Center — Chart + Positions */}
           <Panel ref={centerPanelRef} defaultSize={DEFAULT_COL_SIZES[1]} minSize={25}>
-            {/* This is the only desktop row split. The right column reads the
-                same flex weights and reserves the same divider height. */}
+            {/* Both desktop grips control this split, so the right column
+                always uses the same row weights and divider height. */}
             <PanelGroup direction="vertical" className="h-full min-h-0" onLayout={setDesktopRowSizes}>
-              <Panel ref={chartPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[0]} minSize={32} style={{ flexGrow: desktopRowSizes[0] }}>
+              <Panel ref={chartPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[0]} minSize={DESKTOP_UPPER_ROW_MIN} style={{ flexGrow: desktopRowSizes[0] }}>
                 <DraggableCard id={slots[1]} title={PANEL_TITLES[slots[1]]} {...cardProps}>
                   {renderContent(slots[1])}
                 </DraggableCard>
@@ -1193,7 +1253,7 @@ const Index = () => {
                   (<1024px), with no other way to reach it on desktop. Always
                   render it now; only the mobile PanelGroup branch below is
                   skipped in favor of the bottom tab bar. */}
-              <Panel ref={posPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[1]} minSize={18} style={{ flexGrow: desktopRowSizes[1] }}>
+              <Panel ref={posPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[1]} minSize={DESKTOP_LOWER_ROW_MIN} style={{ flexGrow: desktopRowSizes[1] }}>
                 <DraggableCard
                   id={slots[2]}
                   title={PANEL_TITLES[slots[2]]}
@@ -1226,6 +1286,7 @@ const Index = () => {
                 sizes: desktopRowSizes,
                 orderBookOpen: desktopOrderBookOpen,
                 toggleOrderBook: () => setDesktopOrderBookOpen(value => !value),
+                resizeUpper: resizeDesktopUpperRow,
               }}
             />
           </Panel>
