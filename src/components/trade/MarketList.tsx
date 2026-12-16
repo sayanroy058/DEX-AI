@@ -4,6 +4,7 @@ import { formatPrice, AssetClass, MarketKind } from "@/lib/mockData";
 import { Star, Search, Bitcoin, DollarSign, Droplet, Briefcase } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
+import { ComingSoonTooltip } from "./ComingSoonTooltip";
 
 // comingSoon marks an asset class as not yet tradable (2026-09-11 product
 // decision: crypto-only for the current launch). The tab still renders so
@@ -120,16 +121,16 @@ export function MarketList({
             </button>
           ))}
           {PLACEHOLDER_TABS.map(t => (
-            <button
-              key={t.label}
-              type="button"
-              disabled
-              aria-disabled="true"
-              title={`${t.label} — coming soon`}
-              className="p-1.5 rounded text-muted-foreground/40 cursor-not-allowed shrink-0"
-            >
-              <t.icon className="h-3.5 w-3.5" />
-            </button>
+            <ComingSoonTooltip key={t.label} label={t.label}>
+              <button
+                type="button"
+                disabled
+                aria-label={t.label}
+                className="pointer-events-none p-1.5 rounded text-muted-foreground/40 shrink-0"
+              >
+                <t.icon className="h-3.5 w-3.5" />
+              </button>
+            </ComingSoonTooltip>
           ))}
         </div>
       </div>
@@ -173,17 +174,16 @@ export function MarketList({
           ))}
           {/* Not-yet-available asset classes: greyed out, no behaviour. */}
           {PLACEHOLDER_TABS.map(t => (
-            <button
-              key={t.label}
-              type="button"
-              disabled
-              aria-disabled="true"
-              title={`${t.label} — coming soon`}
-              className="flex flex-col items-center justify-center py-1.5 rounded text-[9px] font-semibold gap-0.5 text-muted-foreground/40 cursor-not-allowed"
-            >
-              <t.icon className="h-3 w-3" />
-              {t.label}
-            </button>
+            <ComingSoonTooltip key={t.label} label={t.label}>
+              <button
+                type="button"
+                disabled
+                className="pointer-events-none flex w-full flex-col items-center justify-center py-1.5 rounded text-[9px] font-semibold gap-0.5 text-muted-foreground/40"
+              >
+                <t.icon className="h-3 w-3" />
+                {t.label}
+              </button>
+            </ComingSoonTooltip>
           ))}
         </div>
 
@@ -214,15 +214,15 @@ export function MarketList({
                 )}
               </button>
             ))}
-            <button
-              type="button"
-              disabled
-              aria-disabled="true"
-              title="Options — coming soon"
-              className="px-2 py-0.5 text-[10px] rounded text-muted-foreground/40 cursor-not-allowed"
-            >
-              Options
-            </button>
+            <ComingSoonTooltip label="Options">
+              <button
+                type="button"
+                disabled
+                className="pointer-events-none px-2 py-0.5 text-[10px] rounded text-muted-foreground/40"
+              >
+                Options
+              </button>
+            </ComingSoonTooltip>
           </div>
         )}
       </div>

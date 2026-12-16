@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { TokenLogo } from "./TokenLogo";
+import { ComingSoonTooltip } from "./ComingSoonTooltip";
 
 export function MarketHeader({ symbol, calculatorOpen, onToggleCalculator, onResetLayout }: {
   symbol: string;
@@ -104,16 +105,17 @@ export function MarketHeader({ symbol, calculatorOpen, onToggleCalculator, onRes
       {index && <Stat label="24h Low" value={`$${formatPrice(index.low)}`} />}
 
       <div className="ml-auto flex items-center gap-2 min-w-fit">
-        <Button
-          variant="outline"
-          size="sm"
-          disabled
-          className="h-8 text-xs glass border-border/40 text-muted-foreground opacity-60 cursor-not-allowed"
-          title="AI Agent (coming soon)"
-        >
-          <Sparkles className="h-3.5 w-3.5 mr-1.5" />
-          AI Agent
-        </Button>
+        <ComingSoonTooltip label="AI Agent">
+          <Button
+            variant="outline"
+            size="sm"
+            disabled
+            className="pointer-events-none h-8 text-xs glass border-border/40 text-muted-foreground opacity-60"
+          >
+            <Sparkles className="h-3.5 w-3.5 mr-1.5" />
+            AI Agent
+          </Button>
+        </ComingSoonTooltip>
         <Button
           variant="outline"
           size="sm"
