@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Slider } from "@/components/ui/slider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +22,11 @@ type OrderType = "market" | "limit";
 export type MarketMode = "spot" | "futures" | "options";
 type MarginMode = "isolated" | "cross";
 type OptionType = "call" | "put";
+type ExitLeg = "take-profit" | "stop-loss";
+type ExitPercentDraft = { text: string; entry: number; side: Side };
+
+const isPositivePrice = (value: number) => Number.isFinite(value) && value > 0;
+const percentSign = (value: number | null) => value === null || value === 0 ? "" : value > 0 ? "+" : "−";
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
@@ -183,24 +188,13 @@ export function TradePanel({
       setSlEnabled(false);
     }
   }, [isSpotSell]);
-  const [tp, setTp] = useState((price * 1.05).toFixed(2));
-  const [sl, setSl] = useState((price * 0.97).toFixed(2));
-  // TP/SL can be entered as either an absolute price OR a percentage, with
-  // the other side auto-calculated — previously the percentage was a
-  // read-only derived <span> with no way to type into it at all. tpPctInput/
-  // slPctInput hold the text actually shown in the percent field; typing
-  // into IT recomputes tp/sl (the price), while typing into the price field
-  // recomputes the displayed percent — same "whichever the user touched
-  // last wins, the live price never fights it" pattern as editedPriceRef
-  // above, just per-leg and bidirectional instead of one-directional.
-  const [tpPctInput, setTpPctInput] = useState("5.0");
-  const [slPctInput, setSlPctInput] = useState("3.0");
-  // percentToTpPrice/percentToSlPrice invert tpPct/slPct's sign convention
-  // below (TP is always entered/shown as a positive %, SL always negative,
-  // regardless of buy/sell side) so typing "5" into either box means the
-  // same thing a user expects regardless of which side they're on.
-  const percentToTpPrice = (pct: number) => (side === "buy" ? price * (1 + pct / 100) : price * (1 - pct / 100));
-  const percentToSlPrice = (pct: number) => (side === "buy" ? price * (1 - pct / 100) : price * (1 + pct / 100));
+  const [tpTarget, setTp] = useState<string | null>(null);
+  const [slTarget, setSl] = useState<string | null>(null);
+  // Retain the text while editing a percentage, including its precision.
+  // Editing an absolute target instead returns the percentage to being derived.
+  const [tpDraft, setTpDraft] = useState<ExitPercentDraft | null>(null);
+  const [slDraft, setSlDraft] = useState<ExitPercentDraft | null>(null);
+  const exitHelpId = useId();
   const [optType, setOptType] = useState<OptionType>("call");
   const [expiry, setExpiry] = useState("7D");
   const [strike, setStrike] = useState((Math.round(price / 100) * 100).toString());
@@ -292,10 +286,11 @@ export function TradePanel({
   // solve of the real trigger condition, not an approximation.
   const mmr = Number(marketMetadata?.maintenanceMarginRatePct ?? 0) / 100;
   const limitEntry = Number(limitPrice);
-  const hasLivePrice = Number.isFinite(price) && price > 0;
-  const hasFreshIndex = indexPrice?.base === baseAsset && indexPrice.fresh && indexPrice.lastPrice > 0;
+  const hasLivePrice = isPositivePrice(price);
+  const hasFreshIndex = indexPrice?.base === baseAsset && indexPrice.fresh && isPositivePrice(indexPrice.lastPrice);
+  // Limit previews must never fall back to a market quote when the limit is blank.
   const entryReference = orderType === "limit"
-    ? (Number.isFinite(limitEntry) && limitEntry > 0 ? limitEntry : 0)
+    ? (isPositivePrice(limitEntry) ? limitEntry : 0)
     : hasLivePrice ? price : hasFreshIndex ? indexPrice.lastPrice : 0;
   const hasMarginRate = marketMetadata?.maintenanceMarginRatePct != null && Number.isFinite(mmr) && mmr >= 0 && mmr < 1;
   const liqPrice = side === "buy"
@@ -316,27 +311,49 @@ export function TradePanel({
   const orderValueLabel = orderValue > 0 && orderValue < 1
     ? `$${orderValue.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
     : `$${orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
-  const tpPct = ((parseFloat(tp) - price) / price) * 100 * (side === "buy" ? 1 : -1);
-  const slPct = ((parseFloat(sl) - price) / price) * 100 * (side === "buy" ? -1 : 1);
-  // R:R only means anything with both legs present — showing it off a
-  // half-configured order (only TP, or only SL) would be a meaningless number.
+  const direction = side === "buy" ? 1 : -1;
+  const exitPriceFromPercent = (leg: ExitLeg, percent: number) => {
+    const sign = leg === "take-profit" ? 1 : -1;
+    const computed = entryReference * (1 + direction * sign * percent / 100);
+    const target = isPositivePrice(computed) ? computed.toFixed(2) : "";
+    return isPositivePrice(Number(target)) ? target : "";
+  };
+  const tp = tpTarget ?? exitPriceFromPercent("take-profit", 5);
+  const sl = slTarget ?? exitPriceFromPercent("stop-loss", 3);
+  const distanceFromEntry = (target: string) => {
+    const targetPrice = Number(target);
+    if (!entryReference || !isPositivePrice(targetPrice)) return null;
+    const distance = (targetPrice - entryReference) / entryReference * 100 * direction;
+    return Number.isFinite(distance) ? distance : null;
+  };
+  const tpPct = distanceFromEntry(tp);
+  const slPct = distanceFromEntry(sl);
+  const formatExitPercent = (draft: ExitPercentDraft | null, value: number | null) => {
+    if (draft && draft.entry === entryReference && draft.side === side) return draft.text;
+    return value === null ? "" : Math.abs(value).toFixed(1);
+  };
+  const editExitPercent = (leg: ExitLeg, value: string) => {
+    const input = sanitizeDecimal(value);
+    const percent = input === "" ? NaN : Number(input);
+    const draft = { text: input, entry: entryReference, side };
+    const target = exitPriceFromPercent(leg, percent);
+    if (leg === "take-profit") {
+      setTpDraft(draft);
+      setTp(target);
+    } else {
+      setSlDraft(draft);
+      setSl(target);
+    }
+  };
+  const tpError = !tpEnabled || !entryReference ? "" : tpPct === null
+    ? "Enter a valid take-profit price."
+    : tpPct <= 0 ? `Take profit must be ${side === "buy" ? "above" : "below"} the entry price.` : "";
+  const slError = !slEnabled || !entryReference ? "" : slPct === null
+    ? "Enter a valid stop-loss price."
+    : slPct >= 0 ? `Stop loss must be ${side === "buy" ? "below" : "above"} the entry price.` : "";
   const showRR = tpEnabled && slEnabled;
-  const rr = showRR && Number.isFinite(tpPct / slPct) && slPct !== 0 ? Math.abs(tpPct / slPct).toFixed(2) : "—";
-  // Keep the percent input showing what the current tp/sl price actually
-  // implies, whenever the price field (or the live price, or side) is what
-  // last changed — mirrors limitPrice's editedPriceRef guard: typing into
-  // the percent box itself skips this via the ref below, exactly like
-  // typing into the price box skips the live-price sync.
-  const editedTpPctRef = useRef(false);
-  const editedSlPctRef = useRef(false);
-  useEffect(() => {
-    if (editedTpPctRef.current) { editedTpPctRef.current = false; return; }
-    if (Number.isFinite(tpPct)) setTpPctInput(Math.abs(tpPct).toFixed(1));
-  }, [tp, price, side]);
-  useEffect(() => {
-    if (editedSlPctRef.current) { editedSlPctRef.current = false; return; }
-    if (Number.isFinite(slPct)) setSlPctInput(Math.abs(slPct).toFixed(1));
-  }, [sl, price, side]);
+  const ratio = tpPct !== null && tpPct > 0 && slPct !== null && slPct < 0 ? tpPct / -slPct : NaN;
+  const rr = Number.isFinite(ratio) ? `1 : ${ratio.toFixed(2)}` : "—";
 
   const strikeNum = parseFloat(strike) || price;
   const days = parseInt(expiry) || 7;
@@ -490,6 +507,10 @@ export function TradePanel({
     // entirely on a plain submit — the position had zero actual protection
     // despite the UI implying otherwise.
     const hasTpsl = tpEnabled || slEnabled;
+    if ((tpEnabled && !isPositivePrice(Number(tp))) || (slEnabled && !isPositivePrice(Number(sl)))) {
+      toast.error("Enter a valid positive price for each enabled TP/SL target.");
+      return;
+    }
     const exitSide = side === "buy" ? "SELL" : "BUY";
     const futuresParams = isFutures
       ? { leverage, marginMode: marginMode.toUpperCase() as "ISOLATED" | "CROSS", ...(reduceOnly ? { reduceOnly: true } : {}) }
@@ -909,29 +930,26 @@ export function TradePanel({
                 aria-label="Enable take profit"
               />
               <span className="text-xs">Take Profit</span>
-              <Input disabled={!tpEnabled} value={tp} inputMode="decimal" aria-label="Take profit price" onChange={e => setTp(sanitizeDecimal(e.target.value))}
+              <Input disabled={!tpEnabled} value={tp} inputMode="decimal" aria-label="Take profit price"
+                aria-invalid={!!tpError} aria-describedby={tpError ? `${exitHelpId}-tp` : undefined}
+                onChange={e => { setTpDraft(null); setTp(sanitizeDecimal(e.target.value)); }}
                 className="h-7 rounded-md font-mono text-xs text-buy px-2" />
               <div className="flex items-center gap-0.5">
-                <span className="text-xs text-buy font-mono">+</span>
+                <span className="text-xs text-buy font-mono">{percentSign(tpPct)}</span>
                 <Input
-                  disabled={!tpEnabled}
-                  value={tpPctInput}
+                  disabled={!tpEnabled || !entryReference}
+                  value={formatExitPercent(tpDraft, tpPct)}
+                  placeholder="—"
                   inputMode="decimal"
-                  onChange={e => {
-                    const clean = sanitizeDecimal(e.target.value);
-                    setTpPctInput(clean);
-                    const pct = parseFloat(clean);
-                    if (Number.isFinite(pct) && price > 0) {
-                      editedTpPctRef.current = true;
-                      setTp(percentToTpPrice(pct).toFixed(2));
-                    }
-                  }}
+                  aria-invalid={!!tpError} aria-describedby={tpError ? `${exitHelpId}-tp` : undefined}
+                  onChange={e => editExitPercent("take-profit", e.target.value)}
                   className="h-7 w-16 min-w-0 rounded-md font-mono text-xs text-buy px-1 text-right"
                   aria-label="Take profit percent"
                 />
                 <span className="text-xs text-buy font-mono">%</span>
               </div>
             </div>
+            {tpError && <p id={`${exitHelpId}-tp`} className="text-[11px] text-destructive">{tpError}</p>}
             <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_minmax(88px,auto)] items-center gap-1.5">
               <input
                 type="checkbox"
@@ -941,29 +959,31 @@ export function TradePanel({
                 aria-label="Enable stop loss"
               />
               <span className="text-xs">Stop Loss</span>
-              <Input disabled={!slEnabled} value={sl} inputMode="decimal" aria-label="Stop loss price" onChange={e => setSl(sanitizeDecimal(e.target.value))}
+              <Input disabled={!slEnabled} value={sl} inputMode="decimal" aria-label="Stop loss price"
+                aria-invalid={!!slError} aria-describedby={slError ? `${exitHelpId}-sl` : undefined}
+                onChange={e => { setSlDraft(null); setSl(sanitizeDecimal(e.target.value)); }}
                 className="h-7 rounded-md font-mono text-xs text-sell px-2" />
               <div className="flex items-center gap-0.5">
-                <span className="text-xs text-sell font-mono">-</span>
+                <span className="text-xs text-sell font-mono">{percentSign(slPct)}</span>
                 <Input
-                  disabled={!slEnabled}
-                  value={slPctInput}
+                  disabled={!slEnabled || !entryReference}
+                  value={formatExitPercent(slDraft, slPct)}
+                  placeholder="—"
                   inputMode="decimal"
-                  onChange={e => {
-                    const clean = sanitizeDecimal(e.target.value);
-                    setSlPctInput(clean);
-                    const pct = parseFloat(clean);
-                    if (Number.isFinite(pct) && price > 0) {
-                      editedSlPctRef.current = true;
-                      setSl(percentToSlPrice(pct).toFixed(2));
-                    }
-                  }}
+                  aria-invalid={!!slError} aria-describedby={slError ? `${exitHelpId}-sl` : undefined}
+                  onChange={e => editExitPercent("stop-loss", e.target.value)}
                   className="h-7 w-16 min-w-0 rounded-md font-mono text-xs text-sell px-1 text-right"
                   aria-label="Stop loss percent"
                 />
                 <span className="text-xs text-sell font-mono">%</span>
               </div>
             </div>
+            {slError && <p id={`${exitHelpId}-sl`} className="text-[11px] text-destructive">{slError}</p>}
+            {(tpEnabled || slEnabled) && !entryReference && (
+              <p className="text-[11px] text-muted-foreground">
+                {orderType === "limit" ? "Enter a valid order price" : "A live price is needed"} to calculate TP/SL percentages.
+              </p>
+            )}
           </div>
         )}
 
@@ -1003,7 +1023,7 @@ export function TradePanel({
               <div className="border-t border-border/50 pt-0.5">
                 <Row
                   label={<span className="flex items-center gap-1"><Calculator className="h-3 w-3" />R:R Ratio</span>}
-                  value={`1 : ${rr}`}
+                  value={rr}
                   valueClass="font-bold text-primary"
                 />
               </div>
