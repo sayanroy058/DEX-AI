@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { createBot, type BotTemplate, type CreateBotRequest, type BotMarket } from "@/lib/botsApi";
-import { useWallet } from "@/lib/useWallet";
+import { useWallet, wallet } from "@/lib/useWallet";
 import { registeredFuturesSymbols, registeredSpotSymbols } from "@/lib/backendMarkets";
 
 // DCA frequency choices; the bots service takes the interval in seconds.
@@ -17,6 +17,19 @@ const DCA_FREQUENCIES: { label: string; seconds: number }[] = [
   { label: "Quarterly", seconds: 7_776_000 },
   { label: "Yearly", seconds: 31_536_000 },
 ];
+
+// Keep the minimum in sync with the bots API. BI2XUSD uses six decimal places.
+const MIN_GRID_INVESTMENT = 10;
+
+function gridInvestmentError(value: string, available: number | undefined, market: string): string | null {
+  if (available === undefined || !Number.isFinite(available)) return `${market} available balance is unavailable.`;
+  if (available < MIN_GRID_INVESTMENT) return `At least ${MIN_GRID_INVESTMENT} BI2XUSD must be available in your ${market} wallet.`;
+  if (!/^(?:[0-9]+(?:\.[0-9]{0,6})?|\.[0-9]{1,6})$/.test(value)) return "Enter an amount with up to 6 decimal places.";
+  const amount = Number(value);
+  if (amount < MIN_GRID_INVESTMENT) return `Minimum investment is ${MIN_GRID_INVESTMENT} BI2XUSD.`;
+  if (amount > available) return `Investment exceeds your ${market} available balance.`;
+  return null;
+}
 
 // CreateBotModal renders a template's configurable params and POSTs a new bot.
 // `symbol` and `investment` params map to the top-level CreateBotRequest fields;
@@ -65,10 +78,19 @@ export function CreateBotModal({
     return [];
   }, [market]);
 
+  const capsGridInvestment = template?.key === "spot_grid" || template?.key === "futures_grid";
+
+  const initializedTemplate = useRef<string | null>(null);
   useEffect(() => {
-    if (!template) return;
+    if (!template) {
+      initializedTemplate.current = null;
+      return;
+    }
+    if (initializedTemplate.current === template.key) return;
+    initializedTemplate.current = template.key;
     const defaults: Record<string, string> = {};
     for (const p of template.params) {
+      if (capsGridInvestment && p.key === "investment") continue;
       defaults[p.key] = p.key === "symbol" ? symbolOptions[0] ?? "" : p.default ?? "";
     }
     if (template.key.endsWith("_dca")) defaults.intervalSec = String(DCA_FREQUENCIES[1].seconds);
@@ -98,15 +120,36 @@ export function CreateBotModal({
   // Spot DCA's separate "Total Budget" is only a reference figure, so it's not shown.
   const visibleParams = template.params.filter((p) => !(template.key === "spot_dca" && p.key === "investment"));
 
+  const marketName = market === "FUTURES" ? "Futures" : "Spot";
+  const templateInvestment = Number(template.params.find((p) => p.key === "investment")?.default);
+  // Derive the untouched default; the first user edit (even blank) takes precedence.
+  const defaultGridInvestment = walletBalance !== undefined && walletBalance >= MIN_GRID_INVESTMENT
+    && Number.isFinite(walletBalance) && templateInvestment >= MIN_GRID_INVESTMENT
+    ? Math.min(templateInvestment, walletBalance).toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 6 })
+    : "";
+  const gridInvestment = values.investment ?? defaultGridInvestment;
+  const gridError = capsGridInvestment ? gridInvestmentError(gridInvestment, walletBalance, marketName) : null;
+
   const submit = async () => {
     setError(null);
+    if (capsGridInvestment) {
+      // Recheck the newest wallet snapshot even if React has not repainted yet.
+      const latest = wallet.get();
+      const available = market === "FUTURES" ? latest.balancesByArea.FUTURES?.available
+        : latest.balances.find((b) => b.asset === "BI2XUSD")?.available;
+      const issue = gridInvestmentError(gridInvestment, available, marketName);
+      if (issue) {
+        setError(issue);
+        return;
+      }
+    }
     setSubmitting(true);
     try {
       const config: Record<string, string> = {};
       let symbol = "";
       let investment = "";
       for (const p of template.params) {
-        const v = values[p.key] ?? "";
+        const v = capsGridInvestment && p.key === "investment" ? gridInvestment : values[p.key] ?? "";
         if (p.key === "symbol") symbol = v.toUpperCase();
         else if (p.key === "investment") investment = v;
         else config[p.key] = v;
@@ -158,7 +201,7 @@ export function CreateBotModal({
             <span className="font-mono font-bold">
               {walletBalance === undefined
                 ? "Unavailable"
-                : `${walletBalance.toLocaleString(undefined, { maximumFractionDigits: 4 })} BI2XUSD`}
+                : `${walletBalance.toLocaleString(undefined, { maximumFractionDigits: capsGridInvestment ? 6 : 4 })} BI2XUSD`}
             </span>
           </div>
 
@@ -222,9 +265,11 @@ export function CreateBotModal({
                   </select>
                 ) : (
                   <input
-                    value={values[p.key] ?? ""}
+                    value={capsGridInvestment && p.key === "investment" ? gridInvestment : values[p.key] ?? ""}
                     onChange={(e) => setValues((v) => ({ ...v, [p.key]: e.target.value }))}
-                    placeholder={p.default}
+                    placeholder={capsGridInvestment && p.key === "investment" ? "10 minimum" : p.default}
+                    aria-invalid={capsGridInvestment && p.key === "investment" && Boolean(gridError)}
+                    aria-describedby={capsGridInvestment && p.key === "investment" ? "grid-investment-help" : undefined}
                     disabled={p.key === "leverage" && leverageLocked}
                     inputMode={p.type === "number" || p.type === "interval" ? "decimal" : "text"}
                     className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-50"
@@ -234,6 +279,11 @@ export function CreateBotModal({
             ))}
           </div>
 
+          {capsGridInvestment && (
+            <p id="grid-investment-help" className={cn("text-sm", gridError ? "text-sell" : "text-muted-foreground")}>
+              {gridError ?? `Investment must be between ${MIN_GRID_INVESTMENT} BI2XUSD and your ${marketName} available balance.`}
+            </p>
+          )}
           {error && <div className="rounded-md border border-sell/40 bg-sell/10 px-3 py-2 text-sm text-sell">{error}</div>}
 
           <div className="flex justify-end gap-2 pt-2">
@@ -242,7 +292,7 @@ export function CreateBotModal({
             </Button>
             <Button
               onClick={submit}
-              disabled={submitting || symbolOptions.length === 0}
+              disabled={submitting || symbolOptions.length === 0 || Boolean(gridError)}
               className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
               {submitting ? "Creating…" : "Create Bot"}
