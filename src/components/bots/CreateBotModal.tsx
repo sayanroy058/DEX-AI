@@ -33,8 +33,7 @@ export function CreateBotModal({
   const [values, setValues] = useState<Record<string, string>>({});
   const [name, setName] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const { balances } = useWallet();
-  const walletBalance = balances.find((b) => b.asset === "BI2XUSD")?.available ?? 0;
+  const { balances, balancesByArea } = useWallet();
   const [error, setError] = useState<string | null>(null);
 
   // Previously a hardcoded binary (Spot -> SPOT, else -> FUTURES), which
@@ -45,6 +44,14 @@ export function CreateBotModal({
   const market: BotMarket | null = !template
     ? null
     : template.category === "Spot" ? "SPOT" : template.category === "Options" ? "OPTIONS" : "FUTURES";
+
+  const walletBalance = market === "FUTURES"
+    ? balancesByArea.FUTURES?.available
+    : market === "SPOT"
+      ? balances.find((b) => b.asset === "BI2XUSD")?.available
+      : undefined;
+  const walletBalanceLabel = market === "FUTURES" ? "Futures Available"
+    : market === "SPOT" ? "Spot Available" : "Wallet Balance";
 
   // Live list of the exact engine-registered symbols for this template's
   // market — replaces a free-text "Trading Pair" field (which just showed
@@ -147,9 +154,11 @@ export function CreateBotModal({
           </Field>
 
           <div className="flex items-center justify-between rounded-md border border-border bg-muted/20 px-3 py-2 text-sm">
-            <span className="text-muted-foreground">Wallet Balance</span>
+            <span className="text-muted-foreground">{walletBalanceLabel}</span>
             <span className="font-mono font-bold">
-              {walletBalance.toLocaleString(undefined, { maximumFractionDigits: 4 })} BI2XUSD
+              {walletBalance === undefined
+                ? "Unavailable"
+                : `${walletBalance.toLocaleString(undefined, { maximumFractionDigits: 4 })} BI2XUSD`}
             </span>
           </div>
 
