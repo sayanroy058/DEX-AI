@@ -3,6 +3,7 @@ import { useMarketMetadata } from "@/lib/useMarketMetadata";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { AppShell } from "@/components/AppShell";
 import { MarketList } from "@/components/trade/MarketList";
+import { UnresolvedOrdersBanner } from "@/components/trade/UnresolvedOrdersBanner";
 import { TradingChart } from "@/components/trade/TradingChart";
 import { TradePanel, type MarketMode } from "@/components/trade/TradePanel";
 import { PositionsPanel } from "@/components/trade/PositionsPanel";
@@ -1126,6 +1127,7 @@ const Index = () => {
   return (
     <AppShell>
       <div className="h-[calc(100vh-3.5rem)] flex flex-col gap-2 p-2 overflow-hidden">
+        <UnresolvedOrdersBanner orders={orders} />
 
         {/* Top bar */}
         <MarketHeader

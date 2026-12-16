@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { submitOrder, cancelOrder, getOrders, SubmitOrderParams } from "./apiClient";
 import { wsClient, WSEvent } from "./wsClient";
+import {
+  cancelAndReplace,
+  dismissIntent,
+  isRetryable,
+  listUnresolvedIntents,
+  subscribeIntents,
+  submitWithIntent,
+  IntentStorageError,
+  type IntentOptions,
+  type UnresolvedIntent,
+} from "./orderIntent";
 import { wallet } from "./useWallet";
 import { usePollingResource } from "./usePollingResource";
 
@@ -139,8 +150,15 @@ export function useOrders(account: string) {
   }, [triggerRefetch]);
 
   const place = useCallback(
-    async (p: Omit<SubmitOrderParams, "account">) => {
-      const res = await submitOrder({ ...p, account });
+    async (p: Omit<SubmitOrderParams, "account">, opts: IntentOptions = {}) => {
+      // Same payload retried after an uncertain failure reuses the client
+      // order ID, so the engine replays the original outcome instead of
+      // placing a second order.
+      const res = await submitWithIntent(
+        { kind: "place", account, ...p },
+        (clientOrderId) => submitOrder({ ...p, account, clientOrderId }),
+        opts,
+      );
       if (!TERMINAL.has(res.status)) {
         ordersRef.current.set(res.orderId, {
           id: res.orderId,
@@ -184,18 +202,31 @@ export function useOrders(account: string) {
     // OpenOrder, which forced every caller to supply filled/status values
     // that mean nothing here (e.g. Order History rows, which don't carry an
     // OpenOrder at all). Narrowed to what this function actually uses.
-    async (o: Pick<OpenOrder, "id" | "symbol" | "market" | "side">, next: { price?: string; qty: string }) => {
-      await cancelOrder(o.symbol, o.market, o.id);
-      if (ordersRef.current.delete(o.id)) publish();
-      const res = await submitOrder({
-        account,
+    async (
+      o: Pick<OpenOrder, "id" | "symbol" | "market" | "side">,
+      next: { price?: string; qty: string },
+      opts: IntentOptions = {},
+    ) => {
+      const fields = {
         symbol: o.symbol,
         market: o.market,
         side: o.side,
-        type: next.price ? "LIMIT" : "MARKET",
+        type: next.price ? ("LIMIT" as const) : ("MARKET" as const),
         qty: next.qty,
         price: next.price,
-      });
+      };
+      // Cancel runs at most once per order; the replacement is retried with
+      // the same ID. See cancelAndReplace in orderIntent.ts.
+      const res = await cancelAndReplace(
+        o.id,
+        { kind: "modify", cancelled: o.id, account, ...fields },
+        async () => {
+          await cancelOrder(o.symbol, o.market, o.id);
+          if (ordersRef.current.delete(o.id)) publish();
+        },
+        (clientOrderId) => submitOrder({ account, ...fields, clientOrderId }),
+        opts,
+      );
       if (!TERMINAL.has(res.status)) {
         ordersRef.current.set(res.orderId, {
           id: res.orderId,
@@ -215,5 +246,47 @@ export function useOrders(account: string) {
     [account, publish]
   );
 
-  return { orders, place, cancel, modify, refetch };
+  // Unresolved order intents in this browser, kept current across tabs.
+  const [unresolved, setUnresolved] = useState<UnresolvedIntent[]>([]);
+  const [unresolvedError, setUnresolvedError] = useState<string | null>(null);
+  useEffect(() => {
+    const load = () => {
+      try {
+        setUnresolved(listUnresolvedIntents());
+        setUnresolvedError(null);
+      } catch (e) {
+        setUnresolved([]);
+        setUnresolvedError(e instanceof IntentStorageError ? e.message : "Could not read unresolved orders.");
+      }
+    };
+    load();
+    return subscribeIntents(load);
+  }, []);
+
+  // Re-sends an unresolved intent with its stored payload and stored ID.
+  // Conflicts and legacy/unreadable entries are not retryable.
+  const retryUnresolved = useCallback(
+    async (i: UnresolvedIntent) => {
+      if (!isRetryable(i)) throw new Error("This order cannot be retried. Check open orders, then dismiss it.");
+      const fp = i.fingerprint as Record<string, unknown>;
+      if (fp.account !== account) throw new Error("This unresolved order belongs to a different account.");
+      if (i.kind === "place") {
+        const { kind: _kind, account: _account, ...p } = fp;
+        return place(p as Omit<SubmitOrderParams, "account">, { retry: true });
+      }
+      return modify(
+        { id: String(fp.cancelled), symbol: String(fp.symbol), market: String(fp.market), side: fp.side as OpenOrder["side"] },
+        { price: fp.price as string | undefined, qty: String(fp.qty) },
+        { retry: true },
+      );
+    },
+    [account, place, modify],
+  );
+
+  // Removes an unresolved entry. Only call after checking open orders.
+  const dismissUnresolved = useCallback(async (i: UnresolvedIntent) => {
+    await dismissIntent(i.key);
+  }, []);
+
+  return { orders, place, cancel, modify, refetch, unresolved, unresolvedError, retryUnresolved, dismissUnresolved };
 }

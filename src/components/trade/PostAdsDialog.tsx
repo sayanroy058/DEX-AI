@@ -29,7 +29,7 @@ export function PostAdsDialog({open,onOpenChange,side,username,price:initialPric
 	const totalAdValue=Math.max(0,Number(amount||0)*Number(price||0));
 	const maximumLimitExceeded=Number(maxOrderFiat)>totalAdValue;
 
-	useEffect(()=>{if(open){setCountryCode("IN");setAsset("BI2XUSD");setAmount("0");setMinOrderFiat("0.00");setMaxOrderFiat("0.00");setName(username);setMethods([]);setError("");void getP2PPaymentAccounts().then(({accounts})=>setConfiguredMethods(accounts.map(account=>account.method))).catch(()=>setConfiguredMethods([]))}},[open,side,username]);
+	useEffect(()=>{if(open){setCountryCode("IN");setAsset("BI2XUSD");setAmount("0");setMinOrderFiat("0.00");setMaxOrderFiat("0.00");setName(username);setMethods([]);setError("");let live=true;void getP2PPaymentAccounts().then(({accounts})=>{if(live)setConfiguredMethods(accounts.map(account=>account.method))}).catch(()=>{if(live)setConfiguredMethods([])});return()=>{live=false}}},[open,side,username]);
 	// Today's price is per asset AND currency, so refetch when either changes.
 	useEffect(()=>{if(!open||!currency)return;let live=true;setPriceError("");void getP2PPrice(asset,currency).then(({price:p})=>{if(live)setPrice(p.price)}).catch(e=>{if(live){setPrice("");setPriceError(e instanceof Error?e.message:"Price unavailable")}});return()=>{live=false}},[open,asset,currency]);
 	// Pre-select a sensible default method whenever the country (or the set of

@@ -26,10 +26,14 @@ export class ApiError extends Error {
   /** Seconds the server asked us to wait before retrying (from Retry-After). */
   retryAfter?: number;
 
-  constructor(status: number, message: string, retryAfter?: number) {
+  /** Stable machine-readable code from the JSON body `{"code": ...}`, if any. */
+  code?: string;
+
+  constructor(status: number, message: string, retryAfter?: number, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
     // status === 0 is our sentinel for "the fetch itself threw" (offline / DNS /
     // CORS), which is always worth retrying.
     this.retryable = status === 0 || status >= 500;
@@ -106,7 +110,14 @@ async function doFetch<T>(baseURL: string, path: string, opts?: RequestInit, inc
   if (!res.ok) {
     const text = await res.text().catch(() => "");
     const message = text || `${res.status} ${res.statusText}`;
-    const err = new ApiError(res.status, message, parseRetryAfter(res));
+    let code: string | undefined;
+    try {
+      const parsed = JSON.parse(text) as { code?: unknown };
+      if (typeof parsed?.code === "string") code = parsed.code;
+    } catch {
+      // Non-JSON error bodies carry no code.
+    }
+    const err = new ApiError(res.status, message, parseRetryAfter(res), code);
     if (err.isAuthError) {
       // Session expired or was revoked server-side: drop the stale token and
       // let the app react (redirect to login) exactly once.
@@ -275,11 +286,27 @@ export type SubmitOrderParams = {
   optionType?: "CALL" | "PUT";
   strike?: string;
   expiry?: string; // RFC3339
+  // Stable caller-generated ID (1-64 chars of [A-Za-z0-9_-]). Reused for every
+  // retry of the same user action so the engine can replay the original outcome.
+  clientOrderId?: string;
+  // Futures MARKET-only: total BI2XUSD to spend, including the opening fee.
+  // When set, `qty` must be empty. The engine derives the quantity per fill.
+  budget?: string;
 };
+
+export function assertClientOrderId(id: string): void {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+    throw new Error("clientOrderId must be 1-64 characters of letters, digits, '_' or '-'");
+  }
+}
 
 export function submitOrder(p: SubmitOrderParams) {
   const { account: _account, reduceOnly, ...order } = p;
   void _account; // Dex-Backend resolves the account from dex_session.
+  if (order.clientOrderId !== undefined) assertClientOrderId(order.clientOrderId);
+  if (order.budget !== undefined && order.qty !== "") {
+    throw new Error("a budget order must not also specify qty");
+  }
   return tradeReq<OrderResponse>(`/trade/order`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -293,10 +320,23 @@ export function submitOrder(p: SubmitOrderParams) {
 }
 
 export function submitAttachedOrder(parent: SubmitOrderParams, takeProfit?: SubmitOrderParams, stopLoss?: SubmitOrderParams) {
-  const clean = (order?: SubmitOrderParams) => order ? { ...order, account: undefined } : undefined;
+  // Budgets are not supported on attached orders (parent or legs). Fail
+  // explicitly instead of silently converting to a quantity order.
+  for (const leg of [parent, takeProfit, stopLoss]) {
+    if (leg && leg.budget !== undefined) {
+      throw new Error("budget orders cannot be attached to take-profit or stop-loss orders");
+    }
+  }
+  if (parent.clientOrderId !== undefined) assertClientOrderId(parent.clientOrderId);
+  // The ID identifies the parent order only; legs must not carry one.
+  const clean = (order?: SubmitOrderParams, isParent = false) => {
+    if (!order) return undefined;
+    const { clientOrderId, ...rest } = order;
+    return { ...rest, account: undefined, ...(isParent && clientOrderId ? { clientOrderId } : {}) };
+  };
   return tradeReq<OrderResponse>(`/trade/attached-order`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ parent: clean(parent), takeProfit: clean(takeProfit), stopLoss: clean(stopLoss) }),
+    body: JSON.stringify({ parent: clean(parent, true), takeProfit: clean(takeProfit), stopLoss: clean(stopLoss) }),
   });
 }
 
