@@ -1037,7 +1037,7 @@ export function TradePanel({
                   : undefined}
               />
             ))}
-            <Row label="Fee" value={`$${fee.toFixed(2)}`} />
+            <Row label="Fee" value={`$${fee.toFixed(4)}`} />
             {showRR && (
               <div className="border-t border-border/50 pt-0.5">
                 <Row

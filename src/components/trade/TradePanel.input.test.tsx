@@ -5,11 +5,30 @@ import { TradePanel } from "./TradePanel";
 import type { useOrders } from "@/lib/useOrders";
 
 vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, balancesByArea: { FUTURES: { available: 1000, reserved: 0, total: 1000 } }, balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }] }) }));
-vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ quoteCurrency: "BI2XUSD", takerFeePct: "0", lotSize: "0.001", tickSize: "0.01", maxLeverage: 10, maintenanceMarginRatePct: "0.5" }) }));
+const feeFixture = vi.hoisted(() => ({ rate: "0" }));
+vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ quoteCurrency: "BI2XUSD", takerFeePct: feeFixture.rate, lotSize: "0.001", tickSize: "0.01", maxLeverage: 10, maintenanceMarginRatePct: "0.5" }) }));
 vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => ({ base: "BI2X", fresh: true, lastPrice: 100 }) }));
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 describe("trade order inputs", () => {
+  it.each([["spot", "BI2X-BI2XUSD"], ["futures", "BI2X-PERP"]] as const)("shows exactly four fee decimals in %s", (mode, symbol) => {
+    feeFixture.rate = "0.01";
+    try {
+      const trade = () => <TooltipProvider><TradePanel symbol={symbol} price={100} mode={mode} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>;
+      const { unmount } = render(trade());
+      const feeRow = screen.getByText("Fee").parentElement;
+      fireEvent.change(screen.getByRole("textbox", { name: "Custom order size" }), { target: { value: "1.23" } });
+      expect(feeRow?.textContent).toMatch(/^Fee\$\d+\.\d{4}$/);
+      expect(feeRow?.textContent).not.toBe("Fee$0.0000");
+      feeFixture.rate = "0";
+      unmount();
+      render(trade());
+      expect(screen.getByText("Fee").parentElement?.textContent).toBe("Fee$0.0000");
+    } finally {
+      feeFixture.rate = "0";
+    }
+  });
+
   it("keeps the form mounted and preserves numeric typing and deletion", () => {
     render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
     const size = screen.getByRole("textbox", { name: "Custom order size" });
