@@ -12,6 +12,9 @@ import { toast } from "sonner";
 import { TokenLogo } from "./TokenLogo";
 import { ComingSoonTooltip } from "./ComingSoonTooltip";
 
+const MARKET_BADGE = "text-[9px] px-1.5 py-0.5 rounded uppercase";
+const NEUTRAL_MARKET_BADGE = "bg-muted/40 text-muted-foreground";
+
 export function MarketHeader({ symbol, calculatorOpen, onToggleCalculator, onResetLayout }: {
   symbol: string;
   calculatorOpen?: boolean;
@@ -71,8 +74,10 @@ export function MarketHeader({ symbol, calculatorOpen, onToggleCalculator, onRes
         <div>
           <div className="font-bold text-sm flex items-center gap-1.5">
             {market.symbol}
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-secondary/20 text-secondary uppercase">{market.category}</span>
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-muted/40 text-muted-foreground uppercase">{market.asset}</span>
+            <span className={cn(MARKET_BADGE, market.category === "spot" ? NEUTRAL_MARKET_BADGE : "bg-secondary/20 text-secondary")}>
+              {market.category}
+            </span>
+            <span className={cn(MARKET_BADGE, NEUTRAL_MARKET_BADGE)}>{market.asset}</span>
             {executable && market.dataStatus !== "live" && !externalIndex && (
               <span className="text-[9px] px-1.5 py-0.5 rounded bg-warning/20 text-warning uppercase">
                 {market.dataStatus === "stale" ? "Stale" : "Unavailable"}
