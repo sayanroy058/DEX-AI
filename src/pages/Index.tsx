@@ -1,6 +1,6 @@
 import { useSearchParams } from "react-router-dom";
 import { useMarketMetadata } from "@/lib/useMarketMetadata";
-import { useState, useCallback, useRef, useEffect } from "react";
+import { useState, useCallback, useRef, useEffect, type RefObject } from "react";
 import { AppShell } from "@/components/AppShell";
 import { MarketList } from "@/components/trade/MarketList";
 import { UnresolvedOrdersBanner } from "@/components/trade/UnresolvedOrdersBanner";
@@ -12,7 +12,7 @@ import { useMarket, useMarkets } from "@/lib/useMarkets";
 import { useLivePrice } from "@/lib/useLivePrice";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
-import { PanelGroup, Panel, PanelResizeHandle, type ImperativePanelHandle } from "react-resizable-panels";
+import { PanelGroup, Panel, PanelResizeHandle, type ImperativePanelGroupHandle, type ImperativePanelHandle } from "react-resizable-panels";
 import { Calculator, GripVertical, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, X, BarChart2, BookOpen, ArrowLeftRight, List, Plus, Trash2, LineChart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatPrice, MarketKind } from "@/lib/mockData";
@@ -630,59 +630,6 @@ function ResultRow({ label, value, valueClass }: { label: string; value: string;
   );
 }
 
-// The right grip resizes the existing center PanelGroup rather than creating
-// a second split. Both columns still render from the same row weights.
-function DesktopOrderBookResizeHandle({ upper, onResize }: { upper: number; onResize: (size: number) => void }) {
-  const drag = useRef<{ pointerId: number; startY: number; startSize: number; height: number } | null>(null);
-
-  return (
-    <div
-      role="separator"
-      tabIndex={0}
-      aria-label="Resize Buy/Sell and Order Book panels"
-      aria-orientation="horizontal"
-      aria-valuemin={DESKTOP_UPPER_ROW_MIN}
-      aria-valuemax={100 - DESKTOP_LOWER_ROW_MIN}
-      aria-valuenow={Math.round(upper)}
-      title="Drag to resize Buy/Sell and Order Book"
-      className={cn(DESKTOP_ROW_DIVIDER, "group flex touch-none select-none items-center justify-center cursor-row-resize focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring")}
-      onPointerDown={(event) => {
-        if (event.button !== 0 || drag.current) return;
-        const handle = event.currentTarget;
-        const height = (handle.parentElement?.getBoundingClientRect().height ?? 0) - handle.getBoundingClientRect().height;
-        if (height <= 0) return;
-        drag.current = { pointerId: event.pointerId, startY: event.clientY, startSize: upper, height };
-        handle.focus({ preventScroll: true });
-        handle.setPointerCapture(event.pointerId);
-        event.preventDefault();
-      }}
-      onPointerMove={(event) => {
-        const start = drag.current;
-        if (start?.pointerId === event.pointerId) {
-          onResize(start.startSize + (event.clientY - start.startY) / start.height * 100);
-        }
-      }}
-      onLostPointerCapture={(event) => {
-        if (drag.current?.pointerId === event.pointerId) drag.current = null;
-      }}
-      onKeyDown={(event) => {
-        let next: number;
-        switch (event.key) {
-          case "ArrowUp": next = upper - 10; break;
-          case "ArrowDown": next = upper + 10; break;
-          case "Home": next = DESKTOP_UPPER_ROW_MIN; break;
-          case "End": next = 100 - DESKTOP_LOWER_ROW_MIN; break;
-          default: return;
-        }
-        event.preventDefault();
-        onResize(next);
-      }}
-    >
-      <div className="h-0.5 w-10 rounded bg-border/70 transition-colors group-hover:bg-primary group-active:bg-primary" />
-    </div>
-  );
-}
-
 interface RightColumnProps {
   symbol: string;
   price: number;
@@ -699,10 +646,9 @@ interface RightColumnProps {
   // trade whatever crypto symbol was last active.
   disabled?: boolean;
   desktopRows?: {
-    sizes: number[];
+    groupRef: RefObject<ImperativePanelGroupHandle>;
     orderBookOpen: boolean;
     toggleOrderBook: () => void;
-    resizeUpper: (size: number) => void;
   };
 }
 
@@ -906,25 +852,14 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
     </div>
   );
 
-  if (desktopRows) {
-    const [upper, lower] = desktopRows.sizes;
-    return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="min-h-0 overflow-hidden" style={{ flex: `${upper} 1 0px` }}>{tradeForm}</div>
-        <DesktopOrderBookResizeHandle upper={upper} onResize={desktopRows.resizeUpper} />
-        <div className="min-h-0 overflow-hidden" style={{ flex: `${lower} 1 0px` }}>{orderBook}</div>
-      </div>
-    );
-  }
-
-  // Mobile still has its own Trade split and collapse behavior.
+  const [upper, lower] = desktopRows ? DEFAULT_DESKTOP_ROW_SIZES : [60, 40];
   return (
-    <PanelGroup direction="vertical" className="h-full min-h-0">
-      <Panel defaultSize={60} minSize={32}>
+    <PanelGroup ref={desktopRows?.groupRef} direction="vertical" className="h-full min-h-0">
+      <Panel defaultSize={upper} minSize={DESKTOP_UPPER_ROW_MIN}>
         {tradeForm}
       </Panel>
       <PanelResizeHandle
-        className="group flex h-2 touch-none items-center justify-center cursor-row-resize"
+        className={cn(desktopRows ? DESKTOP_ROW_DIVIDER : "h-2", "group flex touch-none items-center justify-center cursor-row-resize")}
         aria-label="Resize Buy/Sell and Order Book panels"
         title="Drag to resize Buy/Sell and Order Book"
       >
@@ -932,9 +867,9 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
       </PanelResizeHandle>
       <Panel
         ref={orderBookPanelRef}
-        defaultSize={40}
-        minSize={18}
-        collapsible
+        defaultSize={lower}
+        minSize={DESKTOP_LOWER_ROW_MIN}
+        collapsible={!desktopRows}
         collapsedSize={8}
         onCollapse={() => setMobileOrderBookOpen(false)}
         onExpand={() => setMobileOrderBookOpen(true)}
@@ -1052,14 +987,13 @@ const Index = () => {
 
   const [slots, setSlots] = useState<[PanelId, PanelId, PanelId]>(["marketList", "chart", "positions"]);
   const leftPanelSizeRef = useRef(DEFAULT_COL_SIZES[0]);
-  const [desktopRowSizes, setDesktopRowSizes] = useState(DEFAULT_DESKTOP_ROW_SIZES);
   const [desktopOrderBookOpen, setDesktopOrderBookOpen] = useState(true);
 
   const leftPanelRef  = useRef<ImperativePanelHandle>(null);
   const centerPanelRef = useRef<ImperativePanelHandle>(null);
   const rightPanelRef  = useRef<ImperativePanelHandle>(null);
-  const chartPanelRef  = useRef<ImperativePanelHandle>(null);
-  const posPanelRef    = useRef<ImperativePanelHandle>(null);
+  const centerRowsRef = useRef<ImperativePanelGroupHandle>(null);
+  const rightRowsRef = useRef<ImperativePanelGroupHandle>(null);
 
   const [draggingId, setDraggingId] = useState<PanelId | null>(null);
   const [positionsMinimized, setPositionsMinimized] = useState(false);
@@ -1128,22 +1062,17 @@ const Index = () => {
     onDrop: handleDrop,
   };
 
-  const resizeDesktopUpperRow = useCallback((size: number) => {
-    chartPanelRef.current?.resize(Math.min(100 - DESKTOP_LOWER_ROW_MIN, Math.max(DESKTOP_UPPER_ROW_MIN, size)));
-  }, []);
-
   const resetLayout = useCallback(() => {
     setSlots(["marketList", "chart", "positions"]);
     setCollapsed(false);
     setPositionsMinimized(false);
     setDesktopOrderBookOpen(true);
-    setDesktopRowSizes(DEFAULT_DESKTOP_ROW_SIZES);
     leftPanelSizeRef.current = DEFAULT_COL_SIZES[0];
     leftPanelRef.current?.resize?.(DEFAULT_COL_SIZES[0]);
     centerPanelRef.current?.resize?.(DEFAULT_COL_SIZES[1]);
     rightPanelRef.current?.resize?.(DEFAULT_COL_SIZES[2]);
-    chartPanelRef.current?.resize?.(DEFAULT_DESKTOP_ROW_SIZES[0]);
-    posPanelRef.current?.resize?.(DEFAULT_DESKTOP_ROW_SIZES[1]);
+    centerRowsRef.current?.setLayout(DEFAULT_DESKTOP_ROW_SIZES);
+    rightRowsRef.current?.setLayout(DEFAULT_DESKTOP_ROW_SIZES);
   }, []);
 
   function renderContent(id: PanelId) {
@@ -1233,18 +1162,18 @@ const Index = () => {
 
           {/* Center — Chart + Positions */}
           <Panel ref={centerPanelRef} defaultSize={DEFAULT_COL_SIZES[1]} minSize={25}>
-            {/* Both desktop grips control this split, so the right column
-                always uses the same row weights and divider height. */}
-            <PanelGroup direction="vertical" className="h-full min-h-0" onLayout={setDesktopRowSizes}>
-              <Panel ref={chartPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[0]} minSize={DESKTOP_UPPER_ROW_MIN} style={{ flexGrow: desktopRowSizes[0] }}>
+            {/* Both column splits start from the same geometry but remain
+                independent when either divider is resized. */}
+            <PanelGroup ref={centerRowsRef} direction="vertical" className="h-full min-h-0">
+              <Panel defaultSize={DEFAULT_DESKTOP_ROW_SIZES[0]} minSize={DESKTOP_UPPER_ROW_MIN}>
                 <DraggableCard id={slots[1]} title={PANEL_TITLES[slots[1]]} {...cardProps}>
                   {renderContent(slots[1])}
                 </DraggableCard>
               </Panel>
               <PanelResizeHandle
                 className={cn(DESKTOP_ROW_DIVIDER, "flex touch-none items-center justify-center group cursor-row-resize")}
-                aria-label="Resize chart, trade form, positions, and order book rows"
-                title="Drag to resize both desktop rows"
+                aria-label="Resize Chart and Positions panels"
+                title="Drag to resize Chart and Positions"
               >
                 <div className="h-0.5 w-8 bg-border/50 rounded group-hover:bg-primary/50 group-active:bg-primary transition-colors" />
               </PanelResizeHandle>
@@ -1253,7 +1182,7 @@ const Index = () => {
                   (<1024px), with no other way to reach it on desktop. Always
                   render it now; only the mobile PanelGroup branch below is
                   skipped in favor of the bottom tab bar. */}
-              <Panel ref={posPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[1]} minSize={DESKTOP_LOWER_ROW_MIN} style={{ flexGrow: desktopRowSizes[1] }}>
+              <Panel defaultSize={DEFAULT_DESKTOP_ROW_SIZES[1]} minSize={DESKTOP_LOWER_ROW_MIN}>
                 <DraggableCard
                   id={slots[2]}
                   title={PANEL_TITLES[slots[2]]}
@@ -1271,7 +1200,7 @@ const Index = () => {
             <div className="w-0.5 h-8 bg-border/50 rounded group-hover:bg-primary/50 group-active:bg-primary transition-colors" />
           </PanelResizeHandle>
 
-          {/* Right — Trade + Order Book, aligned to the center rows */}
+          {/* Right — Trade + Order Book, independently resizable */}
           <Panel ref={rightPanelRef} defaultSize={DEFAULT_COL_SIZES[2]} minSize={14} maxSize={32}>
             <RightColumn
               symbol={symbol}
@@ -1283,10 +1212,9 @@ const Index = () => {
               optionLayoutActive={optionLayoutActive}
               disabled={browsingComingSoon}
               desktopRows={{
-                sizes: desktopRowSizes,
+                groupRef: rightRowsRef,
                 orderBookOpen: desktopOrderBookOpen,
                 toggleOrderBook: () => setDesktopOrderBookOpen(value => !value),
-                resizeUpper: resizeDesktopUpperRow,
               }}
             />
           </Panel>
