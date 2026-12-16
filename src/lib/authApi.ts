@@ -38,8 +38,8 @@ export function logout() {
   return authReq<{ status: string }>(`/auth/logout`, { method: "POST" });
 }
 
-export function me() {
-  return authReq<{ user: AuthUser }>(`/auth/me`);
+export function me(opts?: Pick<RequestInit, "cache" | "signal">) {
+  return authReq<{ user: AuthUser }>(`/auth/me`, opts);
 }
 export type WalletBalanceResponse = {
   balances: {
@@ -105,8 +105,8 @@ export type BalancesByAreaResponse = {
   };
 };
 
-export function getBalancesByArea() {
-  return authReq<BalancesByAreaResponse>(`/wallet/balances-by-area`);
+export function getBalancesByArea(opts?: Pick<RequestInit, "cache" | "signal">) {
+  return authReq<BalancesByAreaResponse>(`/wallet/balances-by-area`, opts);
 }
 
 export function requestWithdrawal(asset: string, amount: string) {

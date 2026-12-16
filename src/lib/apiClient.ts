@@ -244,8 +244,8 @@ export type MarketMetadata = {
   enabledOrderTypes: string[];
 };
 
-export function getMarkets() {
-  return req<MarketMetadata[]>("/markets");
+export function getMarkets(opts?: Pick<RequestInit, "cache" | "signal">) {
+  return req<MarketMetadata[]>("/markets", opts);
 }
 
 export function getTrades(symbol: string, market: string, limit = 50) {
@@ -389,9 +389,9 @@ export type OpenOrderDTO = {
 };
 export type OrdersResponse = { orders: OpenOrderDTO[] };
 
-export function getOrders(account: string) {
+export function getOrders(account: string, opts?: Pick<RequestInit, "cache" | "signal">) {
   void account;
-  return tradeReq<OrdersResponse>(`/trade/orders`);
+  return tradeReq<OrdersResponse>(`/trade/orders`, opts);
 }
 
 export type OrderHistoryDTO = {
@@ -452,9 +452,9 @@ export function getPnlHistory(filters: HistoryFilters = {}) {
   return tradeReq<PnlHistoryResponse>(`/trade/pnl-history?${params}`);
 }
 
-export function getPositions(account: string) {
+export function getPositions(account: string, opts?: Pick<RequestInit, "cache" | "signal">) {
   void account;
-  return tradeReq<PositionsResponse>(`/trade/positions`);
+  return tradeReq<PositionsResponse>(`/trade/positions`, opts);
 }
 
 export type OptionChainEntry = {

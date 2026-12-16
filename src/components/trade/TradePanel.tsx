@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Slider } from "@/components/ui/slider";
+import { CrossLiquidationPreview } from "./CrossLiquidationPreview";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1011,13 +1012,31 @@ export function TradePanel({
           <div className="glass-strong rounded-lg border border-border/50 px-3 py-1.5 space-y-0.5">
             <Row label="Order value" value={orderValueLabel} />
             {isFutures && <Row label="Margin" value={`$${margin.toFixed(2)}`} />}
-            {isFutures && (
+            {isFutures && (isIsolatedMargin ? (
               <Row
                 label={<span className="flex items-center gap-1"><Shield className="h-3 w-3" />Est. liq. price{orderType === "market" && !hasLivePrice && hasFreshIndex ? " (index)" : ""}</span>}
                 value={!entryReference || !hasMarginRate || !Number.isFinite(liqPrice) ? "Unavailable" : hasLiquidationRisk ? `$${formatPrice(liqPrice)}` : "No risk at 1x"}
                 valueClass="text-warning"
               />
-            )}
+            ) : (
+              <CrossLiquidationPreview
+                accountId={walletState.connected ? walletState.userId : undefined}
+                walletAddress={walletState.address}
+                market={marketMetadata}
+                symbol={backendMarket?.symbol}
+                displaySymbol={symbol}
+                orderType={orderType}
+                side={side}
+                limitPrice={entryReference}
+                quantity={quantityDecimals >= 0 && quantityDecimals <= 100 ? Number(positionSize.toFixed(quantityDecimals)) : 0}
+                leverage={effLeverage}
+                reduceOnly={reduceOnly}
+                hasLocalExposure={!!orders.unresolvedError || !!orders.unresolved?.length || !!orders.orders?.some(order => order.market !== "SPOT")}
+                balanceVersion={walletState.balancesByArea.FUTURES
+                  ? [walletState.balancesByArea.FUTURES.available, walletState.balancesByArea.FUTURES.reserved, walletState.balancesByArea.FUTURES.total].join("|")
+                  : undefined}
+              />
+            ))}
             <Row label="Fee" value={`$${fee.toFixed(2)}`} />
             {showRR && (
               <div className="border-t border-border/50 pt-0.5">
