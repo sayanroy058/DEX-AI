@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Gift,
@@ -439,6 +439,39 @@ function DepositTracker({
   );
 }
 
+function OffersEmptyState({
+  hasActiveRewards,
+  onViewHistory,
+}: {
+  hasActiveRewards: boolean;
+  onViewHistory?: () => void;
+}) {
+  return (
+    <section
+      aria-labelledby="rewards-empty-heading"
+      className="flex flex-col items-center rounded-2xl border border-border/60 bg-card bg-gradient-to-b from-primary/5 to-transparent px-5 py-9 text-center shadow-sm sm:px-8 sm:py-12"
+    >
+      <span className="grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-primary">
+        <Gift size={24} aria-hidden="true" />
+      </span>
+      <h3 id="rewards-empty-heading" className="mt-4 text-lg font-semibold text-foreground">
+        No offers available right now
+      </h3>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
+        {hasActiveRewards
+          ? "You can still track your active rewards above."
+          : "When offers are available, they’ll appear here."}
+      </p>
+      {onViewHistory && (
+        <Button type="button" variant="outline" size="sm" className="mt-5" onClick={onViewHistory}>
+          View reward history
+          <ArrowRight size={15} className="ml-2" aria-hidden="true" />
+        </Button>
+      )}
+    </section>
+  );
+}
+
 function Details({
   data,
   refresh,
@@ -448,6 +481,7 @@ function Details({
 }) {
   const { offers, entries = [] } = data;
   const [history, showHistory] = useState(false);
+  const historyTab = useRef<HTMLButtonElement>(null);
   const available = offers.filter(
     (o) => !entries.some((p) => p.Offer.ID === o.ID),
   );
@@ -492,6 +526,7 @@ function Details({
         {[false, true].map((h) => (
           <button
             key={String(h)}
+            ref={h ? historyTab : undefined}
             aria-pressed={history === h}
             onClick={() => showHistory(h)}
             className={
@@ -541,7 +576,7 @@ function Details({
               claim={() => act("claim", p.Offer)}
             />
           ))}
-      {!history && (available.length > 0 || !active.length) && (
+      {!history && (
         <>
           <div className="space-y-2">
             <h2 className="text-xl font-semibold">
@@ -553,7 +588,13 @@ function Details({
                 futures trades can count toward multiple active campaigns.
               </p>
             ) : (
-              <p>No more offers available right now.</p>
+              <OffersEmptyState
+                hasActiveRewards={active.length > 0}
+                onViewHistory={past.length ? () => {
+                  showHistory(true);
+                  historyTab.current?.focus();
+                } : undefined}
+              />
             )}
           </div>
           {available.map((o) => {
