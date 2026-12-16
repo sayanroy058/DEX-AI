@@ -1,6 +1,7 @@
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { PropFirmPurchaseDialog } from "@/components/prop-firm/PropFirmPurchaseDialog";
 import { Trophy, Target, Zap, Shield, TrendingUp, ArrowRight, Sparkles, Crown, Bolt, Users, CheckCircle2, Wallet, BarChart3, Rocket, Star } from "lucide-react";
 import type { CSSProperties } from "react";
@@ -296,7 +297,27 @@ export default function PropFirm() {
             </div>
 
             <div className="flex justify-center gap-3 flex-wrap mb-6">
-              {propFirmPrograms.map((mode) => (
+              {propFirmPrograms.map((mode) => mode === "Instant Funding" ? (
+                <Tooltip key={mode}>
+                  <TooltipTrigger asChild>
+                    <span
+                      tabIndex={0}
+                      role="group"
+                      aria-label="Instant Funding availability"
+                      className="inline-flex cursor-not-allowed rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <button
+                        type="button"
+                        disabled
+                        className="pointer-events-none px-6 py-2.5 rounded-full text-sm font-semibold border glass border-border/50 text-muted-foreground opacity-60"
+                      >
+                        {formatPropFirmProgram(mode)}
+                      </button>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent>Coming soon</TooltipContent>
+                </Tooltip>
+              ) : (
                 <button
                   key={mode}
                   onClick={() => setSelectedPlanMode(mode)}
