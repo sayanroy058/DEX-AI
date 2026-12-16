@@ -29,6 +29,9 @@ const DEFAULT_DESKTOP_ROW_SIZES = [65, 35];
 const DESKTOP_UPPER_ROW_MIN = 32;
 const DESKTOP_LOWER_ROW_MIN = 18;
 const DESKTOP_ROW_DIVIDER = "h-1.5 shrink-0";
+// Affect only the collapsed row's rendered height. The PanelGroup keeps its
+// expanded split untouched so restoring the header returns to the last size.
+const COLLAPSED_DESKTOP_ROW_STYLE = { flexBasis: "auto", flexGrow: 0, flexShrink: 0 };
 const COLLAPSED_LEFT_SIZE = 3;
 
 type PanelId = "marketList" | "chart" | "positions";
@@ -73,7 +76,8 @@ function DraggableCard({
   return (
     <div
       className={cn(
-        "h-full flex flex-col rounded-xl overflow-hidden transition-all duration-150",
+        "flex flex-col rounded-xl overflow-hidden transition-all duration-150",
+        minimized ? "h-auto" : "h-full",
         over && draggingId !== id ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : "",
         draggingId === id ? "opacity-60" : "",
       )}
@@ -655,6 +659,7 @@ interface RightColumnProps {
 function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChange, orders, optionLayoutActive, disabled, desktopRows }: RightColumnProps) {
   const [mobileOrderBookOpen, setMobileOrderBookOpen] = useState(true);
   const obOpen = desktopRows?.orderBookOpen ?? mobileOrderBookOpen;
+  const desktopOrderBookMinimized = !!desktopRows && !obOpen;
   const [tab, setTab] = useState<"book" | "trades">("book");
   const orderBookPanelRef = useRef<ImperativePanelHandle>(null);
   // In options mode the order book/trades are for the SELECTED CONTRACT
@@ -717,7 +722,7 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
   );
 
   const orderBook = (
-    <div className="glass h-full min-h-0 rounded-xl flex flex-col overflow-hidden">
+    <div className={cn("glass min-h-0 rounded-xl flex flex-col overflow-hidden", desktopOrderBookMinimized ? "h-auto" : "h-full")}>
       {/* Sticky header — always visible */}
       <div className="flex items-center border-b border-border/50 shrink-0 bg-background/20">
         <button
@@ -758,6 +763,7 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
           onClick={toggleOrderBook}
           className="px-2.5 py-2.5 text-muted-foreground hover:text-primary transition-colors"
           title={obOpen ? "Collapse" : "Expand"}
+          aria-expanded={obOpen}
         >
           {obOpen
             ? <ChevronDown className="h-3.5 w-3.5" />
@@ -768,7 +774,7 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
 
       {/* Collapsible content — slides in/out via max-height */}
       <div
-        className={cn("flex-1 flex-col min-h-0 overflow-hidden transition-[max-height,opacity] duration-300 ease-in-out", desktopRows && !obOpen ? "hidden" : "flex")}
+        className={cn("flex-1 flex-col min-h-0 overflow-hidden transition-[max-height,opacity] duration-300 ease-in-out", desktopOrderBookMinimized ? "hidden" : "flex")}
         style={{
           maxHeight: obOpen ? "2000px" : "0px",
           opacity: obOpen ? 1 : 0,
@@ -859,14 +865,22 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
         {tradeForm}
       </Panel>
       <PanelResizeHandle
-        className={cn(desktopRows ? DESKTOP_ROW_DIVIDER : "h-2", "group flex touch-none items-center justify-center cursor-row-resize")}
+        className={cn(
+          desktopRows ? DESKTOP_ROW_DIVIDER : "h-2",
+          "flex touch-none items-center justify-center",
+          !desktopOrderBookMinimized && "group cursor-row-resize",
+        )}
+        disabled={desktopOrderBookMinimized}
+        tabIndex={desktopOrderBookMinimized ? -1 : 0}
+        aria-disabled={desktopOrderBookMinimized || undefined}
         aria-label="Resize Buy/Sell and Order Book panels"
-        title="Drag to resize Buy/Sell and Order Book"
+        title={desktopOrderBookMinimized ? undefined : "Drag to resize Buy/Sell and Order Book"}
       >
         <div className="h-0.5 w-10 rounded bg-border/70 transition-colors group-hover:bg-primary group-active:bg-primary" />
       </PanelResizeHandle>
       <Panel
         ref={orderBookPanelRef}
+        style={desktopOrderBookMinimized ? COLLAPSED_DESKTOP_ROW_STYLE : undefined}
         defaultSize={lower}
         minSize={DESKTOP_LOWER_ROW_MIN}
         collapsible={!desktopRows}
@@ -997,6 +1011,7 @@ const Index = () => {
 
   const [draggingId, setDraggingId] = useState<PanelId | null>(null);
   const [positionsMinimized, setPositionsMinimized] = useState(false);
+  const lowerPositionsMinimized = slots[2] === "positions" && positionsMinimized;
 
   useEffect(() => {
     if (isOptionsMarket) setTradeMode("options");
@@ -1171,9 +1186,16 @@ const Index = () => {
                 </DraggableCard>
               </Panel>
               <PanelResizeHandle
-                className={cn(DESKTOP_ROW_DIVIDER, "flex touch-none items-center justify-center group cursor-row-resize")}
+                className={cn(
+                  DESKTOP_ROW_DIVIDER,
+                  "flex touch-none items-center justify-center",
+                  !lowerPositionsMinimized && "group cursor-row-resize",
+                )}
+                disabled={lowerPositionsMinimized}
+                tabIndex={lowerPositionsMinimized ? -1 : 0}
+                aria-disabled={lowerPositionsMinimized || undefined}
                 aria-label="Resize Chart and Positions panels"
-                title="Drag to resize Chart and Positions"
+                title={lowerPositionsMinimized ? undefined : "Drag to resize Chart and Positions"}
               >
                 <div className="h-0.5 w-8 bg-border/50 rounded group-hover:bg-primary/50 group-active:bg-primary transition-colors" />
               </PanelResizeHandle>
@@ -1182,11 +1204,15 @@ const Index = () => {
                   (<1024px), with no other way to reach it on desktop. Always
                   render it now; only the mobile PanelGroup branch below is
                   skipped in favor of the bottom tab bar. */}
-              <Panel defaultSize={DEFAULT_DESKTOP_ROW_SIZES[1]} minSize={DESKTOP_LOWER_ROW_MIN}>
+              <Panel
+                style={lowerPositionsMinimized ? COLLAPSED_DESKTOP_ROW_STYLE : undefined}
+                defaultSize={DEFAULT_DESKTOP_ROW_SIZES[1]}
+                minSize={DESKTOP_LOWER_ROW_MIN}
+              >
                 <DraggableCard
                   id={slots[2]}
                   title={PANEL_TITLES[slots[2]]}
-                  minimized={positionsMinimized}
+                  minimized={lowerPositionsMinimized}
                   onToggleMinimize={slots[2] === "positions" ? () => setPositionsMinimized(value => !value) : undefined}
                   {...cardProps}
                 >
