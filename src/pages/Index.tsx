@@ -25,9 +25,9 @@ import { getOptionChain, OptionChainEntry } from "@/lib/apiClient";
 
 // ─── Default sizes ────────────────────────────────────────────────────────────
 const DEFAULT_COL_SIZES = [14, 66, 20];
-const DEFAULT_CENTER_SIZES = [65, 35];
+const DEFAULT_DESKTOP_ROW_SIZES = [65, 35];
+const DESKTOP_ROW_DIVIDER = "h-1.5 shrink-0";
 const COLLAPSED_LEFT_SIZE = 3;
-const MINIMIZED_POSITIONS_SIZE = 3;
 
 type PanelId = "marketList" | "chart" | "positions";
 
@@ -129,9 +129,6 @@ function DraggableCard({
     </div>
   );
 }
-
-// ─── Right Column ─────────────────────────────────────────────────────────────
-// Fully self-contained Trade + OrderBook column with smooth collapse animation.
 
 // Shown in the chart panel while the user is browsing a coming-soon
 // MarketList tab (Forex, Commodity, Stocks, or Options) — there's no symbol
@@ -646,10 +643,16 @@ interface RightColumnProps {
   // the trade panel is disabled rather than silently still offering to
   // trade whatever crypto symbol was last active.
   disabled?: boolean;
+  desktopRows?: {
+    sizes: number[];
+    orderBookOpen: boolean;
+    toggleOrderBook: () => void;
+  };
 }
 
-function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChange, orders, optionLayoutActive, disabled }: RightColumnProps) {
-  const [obOpen, setObOpen] = useState(true);
+function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChange, orders, optionLayoutActive, disabled, desktopRows }: RightColumnProps) {
+  const [mobileOrderBookOpen, setMobileOrderBookOpen] = useState(true);
+  const obOpen = desktopRows?.orderBookOpen ?? mobileOrderBookOpen;
   const [tab, setTab] = useState<"book" | "trades">("book");
   const orderBookPanelRef = useRef<ImperativePanelHandle>(null);
   // In options mode the order book/trades are for the SELECTED CONTRACT
@@ -664,12 +667,12 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
       ? (selectedOption ? { symbol: selectedOption.symbol, market: "OPTIONS" } : null)
       : backendMarketFor(symbol);
 
-  const toggleOrderBook = useCallback(() => {
+  const toggleOrderBook = desktopRows?.toggleOrderBook ?? (() => {
     const panel = orderBookPanelRef.current;
     if (!panel) return;
     if (obOpen) panel.collapse();
     else panel.expand();
-  }, [obOpen]);
+  });
 
   // Order book / trades: real depth for backend-registered pairs only. This
   // used to fall back to a fabricated order book (generateOrderBook) and
@@ -689,32 +692,181 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
   const spread = (book.asks[0]?.price ?? 0) - (book.bids[0]?.price ?? 0);
   const spreadPct = price > 0 ? (spread / price) * 100 : 0;
 
+  const tradeForm = (
+    <div className="glass h-full min-h-0 rounded-xl flex flex-col relative">
+      {disabled ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-2 px-6 text-center">
+          <span className="text-sm font-semibold text-foreground">Trading not available</span>
+          <span className="text-xs text-muted-foreground">This market isn't live on the exchange yet.</span>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto min-h-0">
+          <TradePanel
+            symbol={symbol}
+            price={price}
+            selectedOption={selectedOption}
+            mode={tradeMode}
+            onModeChange={onTradeModeChange}
+            orders={orders}
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  const orderBook = (
+    <div className="glass h-full min-h-0 rounded-xl flex flex-col overflow-hidden">
+      {/* Sticky header — always visible */}
+      <div className="flex items-center border-b border-border/50 shrink-0 bg-background/20">
+        <button
+          onClick={() => setTab("book")}
+          className={cn(
+            "flex-1 px-3 py-2.5 text-xs font-semibold transition-colors",
+            tab === "book"
+              ? "text-primary border-b-2 border-primary"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          Order Book
+        </button>
+        <button
+          onClick={() => setTab("trades")}
+          className={cn(
+            "flex-1 px-3 py-2.5 text-xs font-semibold transition-colors",
+            tab === "trades"
+              ? "text-primary border-b-2 border-primary"
+              : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          Trades
+        </button>
+        {/* Live badge only — there's no longer a "Simulated" state to
+            label; a market with no backend order book shows the "not
+            available" panel below instead of fake data with a badge. */}
+        {backendMarket && (
+          <span
+            className="mx-1 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide shrink-0 bg-emerald-500/15 text-emerald-400"
+            title="Live order book and trades from the exchange"
+          >
+            Live
+          </span>
+        )}
+        {/* Collapse / expand toggle */}
+        <button
+          onClick={toggleOrderBook}
+          className="px-2.5 py-2.5 text-muted-foreground hover:text-primary transition-colors"
+          title={obOpen ? "Collapse" : "Expand"}
+        >
+          {obOpen
+            ? <ChevronDown className="h-3.5 w-3.5" />
+            : <ChevronUp className="h-3.5 w-3.5" />
+          }
+        </button>
+      </div>
+
+      {/* Collapsible content — slides in/out via max-height */}
+      <div
+        className={cn("flex-1 flex-col min-h-0 overflow-hidden transition-[max-height,opacity] duration-300 ease-in-out", desktopRows && !obOpen ? "hidden" : "flex")}
+        style={{
+          maxHeight: obOpen ? "2000px" : "0px",
+          opacity: obOpen ? 1 : 0,
+        }}
+      >
+        {!backendMarket ? (
+          <div className="flex-1 flex flex-col items-center justify-center gap-1 py-10 text-center text-xs text-muted-foreground">
+            <span className="text-sm font-semibold text-foreground">
+              {optionLayoutActive ? "Select a contract" : "Trading not available"}
+            </span>
+            <span>
+              {optionLayoutActive
+                ? "Pick a strike from the option chain to see its order book."
+                : "This market isn't live on the exchange yet."}
+            </span>
+          </div>
+        ) : tab === "book" ? (
+          <div className="flex-1 flex flex-col text-[10px] font-mono overflow-hidden min-h-0">
+            {/* Column headers */}
+            <div className="grid grid-cols-3 gap-1 px-2 py-1 text-[9px] text-muted-foreground uppercase border-b border-border/50 shrink-0">
+              <span>Price</span>
+              <span className="text-right">Size</span>
+              <span className="text-right">Total</span>
+            </div>
+
+            {/* Asks — rendered bottom-up */}
+            <div className="flex-1 flex flex-col-reverse overflow-hidden min-h-0">
+              {book.asks.slice(0, 10).map((a) => (
+                <OrderBookRow
+                  key={a.price}
+                  price={a.price}
+                  size={a.size}
+                  total={a.total}
+                  depthPct={(a.total / maxAskTotal) * 100}
+                  side="sell"
+                />
+              ))}
+            </div>
+
+            {/* Spread row */}
+            <div className="px-2 py-1 border-y border-border/50 flex items-center justify-between bg-muted/20 shrink-0">
+              <span className="text-primary font-bold text-sm font-mono neon-text">{formatPrice(price)}</span>
+              <span className="text-muted-foreground text-[9px]">Spread {spreadPct.toFixed(3)}%</span>
+            </div>
+
+            {/* Bids */}
+            <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+              {book.bids.slice(0, 10).map((b) => (
+                <OrderBookRow
+                  key={b.price}
+                  price={b.price}
+                  size={b.size}
+                  total={b.total}
+                  depthPct={(b.total / maxBidTotal) * 100}
+                  side="buy"
+                />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="flex-1 flex flex-col text-[11px] font-mono overflow-hidden min-h-0">
+            <div className="grid grid-cols-3 gap-1 px-2 py-1 text-[9px] text-muted-foreground uppercase border-b border-border/50 shrink-0">
+              <span>Price</span>
+              <span className="text-right">Size</span>
+              <span className="text-right">Time</span>
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              {trades.map(t => (
+                <div key={t.id} className="grid grid-cols-3 gap-1 px-2 py-0.5 hover:bg-muted/20">
+                  <span className={t.side === "buy" ? "text-buy" : "text-sell"}>{formatPrice(t.price)}</span>
+                  <span className="text-right">{t.size.toFixed(3)}</span>
+                  <span className="text-right text-muted-foreground">
+                    {new Date(t.time).toLocaleTimeString("en-US", { hour12: false })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  if (desktopRows) {
+    const [upper, lower] = desktopRows.sizes;
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="min-h-0 overflow-hidden" style={{ flex: `${upper} 1 0px` }}>{tradeForm}</div>
+        <div aria-hidden="true" className={DESKTOP_ROW_DIVIDER} />
+        <div className="min-h-0 overflow-hidden" style={{ flex: `${lower} 1 0px` }}>{orderBook}</div>
+      </div>
+    );
+  }
+
+  // Mobile still has its own Trade split and collapse behavior.
   return (
     <PanelGroup direction="vertical" className="h-full min-h-0">
-
-      {/* ── Trade Panel ── always present, expands when OB collapses ── */}
       <Panel defaultSize={60} minSize={32}>
-        <div className="glass h-full min-h-0 rounded-xl flex flex-col relative">
-          {disabled ? (
-            <div className="flex-1 flex flex-col items-center justify-center gap-2 px-6 text-center">
-              <span className="text-sm font-semibold text-foreground">Trading not available</span>
-              <span className="text-xs text-muted-foreground">This market isn't live on the exchange yet.</span>
-            </div>
-          ) : (
-            <div className="flex-1 overflow-y-auto min-h-0">
-              <TradePanel
-                symbol={symbol}
-                price={price}
-                selectedOption={selectedOption}
-                mode={tradeMode}
-                onModeChange={onTradeModeChange}
-                orders={orders}
-              />
-            </div>
-          )}
-        </div>
+        {tradeForm}
       </Panel>
-
       <PanelResizeHandle
         className="group flex h-2 touch-none items-center justify-center cursor-row-resize"
         aria-label="Resize Buy/Sell and Order Book panels"
@@ -722,150 +874,16 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
       >
         <div className="h-0.5 w-10 rounded bg-border/70 transition-colors group-hover:bg-primary group-active:bg-primary" />
       </PanelResizeHandle>
-
-      {/* ── Order Book + Trades ── slides down / up ── */}
       <Panel
         ref={orderBookPanelRef}
         defaultSize={40}
         minSize={18}
         collapsible
         collapsedSize={8}
-        onCollapse={() => setObOpen(false)}
-        onExpand={() => setObOpen(true)}
+        onCollapse={() => setMobileOrderBookOpen(false)}
+        onExpand={() => setMobileOrderBookOpen(true)}
       >
-      <div className="glass h-full min-h-0 rounded-xl flex flex-col overflow-hidden">
-        {/* Sticky header — always visible */}
-        <div className="flex items-center border-b border-border/50 shrink-0 bg-background/20">
-          <button
-            onClick={() => setTab("book")}
-            className={cn(
-              "flex-1 px-3 py-2.5 text-xs font-semibold transition-colors",
-              tab === "book"
-                ? "text-primary border-b-2 border-primary"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            Order Book
-          </button>
-          <button
-            onClick={() => setTab("trades")}
-            className={cn(
-              "flex-1 px-3 py-2.5 text-xs font-semibold transition-colors",
-              tab === "trades"
-                ? "text-primary border-b-2 border-primary"
-                : "text-muted-foreground hover:text-foreground"
-            )}
-          >
-            Trades
-          </button>
-          {/* Live badge only — there's no longer a "Simulated" state to
-              label; a market with no backend order book shows the "not
-              available" panel below instead of fake data with a badge. */}
-          {backendMarket && (
-            <span
-              className="mx-1 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide shrink-0 bg-emerald-500/15 text-emerald-400"
-              title="Live order book and trades from the exchange"
-            >
-              Live
-            </span>
-          )}
-          {/* Collapse / expand toggle */}
-          <button
-            onClick={toggleOrderBook}
-            className="px-2.5 py-2.5 text-muted-foreground hover:text-primary transition-colors"
-            title={obOpen ? "Collapse" : "Expand"}
-          >
-            {obOpen
-              ? <ChevronDown className="h-3.5 w-3.5" />
-              : <ChevronUp className="h-3.5 w-3.5" />
-            }
-          </button>
-        </div>
-
-        {/* Collapsible content — slides in/out via max-height */}
-        <div
-          className="flex-1 flex flex-col min-h-0 overflow-hidden transition-[max-height,opacity] duration-300 ease-in-out"
-          style={{
-            maxHeight: obOpen ? "2000px" : "0px",
-            opacity: obOpen ? 1 : 0,
-          }}
-        >
-          {!backendMarket ? (
-            <div className="flex-1 flex flex-col items-center justify-center gap-1 py-10 text-center text-xs text-muted-foreground">
-              <span className="text-sm font-semibold text-foreground">
-                {optionLayoutActive ? "Select a contract" : "Trading not available"}
-              </span>
-              <span>
-                {optionLayoutActive
-                  ? "Pick a strike from the option chain to see its order book."
-                  : "This market isn't live on the exchange yet."}
-              </span>
-            </div>
-          ) : tab === "book" ? (
-            <div className="flex-1 flex flex-col text-[10px] font-mono overflow-hidden min-h-0">
-              {/* Column headers */}
-              <div className="grid grid-cols-3 gap-1 px-2 py-1 text-[9px] text-muted-foreground uppercase border-b border-border/50 shrink-0">
-                <span>Price</span>
-                <span className="text-right">Size</span>
-                <span className="text-right">Total</span>
-              </div>
-
-              {/* Asks — rendered bottom-up */}
-              <div className="flex-1 flex flex-col-reverse overflow-hidden min-h-0">
-                {book.asks.slice(0, 10).map((a) => (
-                  <OrderBookRow
-                    key={a.price}
-                    price={a.price}
-                    size={a.size}
-                    total={a.total}
-                    depthPct={(a.total / maxAskTotal) * 100}
-                    side="sell"
-                  />
-                ))}
-              </div>
-
-              {/* Spread row */}
-              <div className="px-2 py-1 border-y border-border/50 flex items-center justify-between bg-muted/20 shrink-0">
-                <span className="text-primary font-bold text-sm font-mono neon-text">{formatPrice(price)}</span>
-                <span className="text-muted-foreground text-[9px]">Spread {spreadPct.toFixed(3)}%</span>
-              </div>
-
-              {/* Bids */}
-              <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-                {book.bids.slice(0, 10).map((b) => (
-                  <OrderBookRow
-                    key={b.price}
-                    price={b.price}
-                    size={b.size}
-                    total={b.total}
-                    depthPct={(b.total / maxBidTotal) * 100}
-                    side="buy"
-                  />
-                ))}
-              </div>
-            </div>
-          ) : (
-            <div className="flex-1 flex flex-col text-[11px] font-mono overflow-hidden min-h-0">
-              <div className="grid grid-cols-3 gap-1 px-2 py-1 text-[9px] text-muted-foreground uppercase border-b border-border/50 shrink-0">
-                <span>Price</span>
-                <span className="text-right">Size</span>
-                <span className="text-right">Time</span>
-              </div>
-              <div className="flex-1 overflow-y-auto">
-                {trades.map(t => (
-                  <div key={t.id} className="grid grid-cols-3 gap-1 px-2 py-0.5 hover:bg-muted/20">
-                    <span className={t.side === "buy" ? "text-buy" : "text-sell"}>{formatPrice(t.price)}</span>
-                    <span className="text-right">{t.size.toFixed(3)}</span>
-                    <span className="text-right text-muted-foreground">
-                      {new Date(t.time).toLocaleTimeString("en-US", { hour12: false })}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+        {orderBook}
       </Panel>
     </PanelGroup>
   );
@@ -978,7 +996,8 @@ const Index = () => {
 
   const [slots, setSlots] = useState<[PanelId, PanelId, PanelId]>(["marketList", "chart", "positions"]);
   const leftPanelSizeRef = useRef(DEFAULT_COL_SIZES[0]);
-  const positionsPanelSizeRef = useRef(DEFAULT_CENTER_SIZES[1]);
+  const [desktopRowSizes, setDesktopRowSizes] = useState(DEFAULT_DESKTOP_ROW_SIZES);
+  const [desktopOrderBookOpen, setDesktopOrderBookOpen] = useState(true);
 
   const leftPanelRef  = useRef<ImperativePanelHandle>(null);
   const centerPanelRef = useRef<ImperativePanelHandle>(null);
@@ -1053,36 +1072,18 @@ const Index = () => {
     onDrop: handleDrop,
   };
 
-  const togglePositionsMinimized = useCallback(() => {
-    const posPanel = posPanelRef.current;
-    if (!posPanel) return;
-
-    setPositionsMinimized(prev => {
-      if (prev) {
-        posPanel.resize(positionsPanelSizeRef.current || DEFAULT_CENTER_SIZES[1]);
-        return false;
-      }
-
-      const currentSize = posPanel.getSize?.();
-      if (typeof currentSize === "number" && Number.isFinite(currentSize) && currentSize > MINIMIZED_POSITIONS_SIZE) {
-        positionsPanelSizeRef.current = currentSize;
-      }
-      posPanel.resize(MINIMIZED_POSITIONS_SIZE);
-      return true;
-    });
-  }, []);
-
   const resetLayout = useCallback(() => {
     setSlots(["marketList", "chart", "positions"]);
     setCollapsed(false);
     setPositionsMinimized(false);
+    setDesktopOrderBookOpen(true);
+    setDesktopRowSizes(DEFAULT_DESKTOP_ROW_SIZES);
     leftPanelSizeRef.current = DEFAULT_COL_SIZES[0];
-    positionsPanelSizeRef.current = DEFAULT_CENTER_SIZES[1];
     leftPanelRef.current?.resize?.(DEFAULT_COL_SIZES[0]);
     centerPanelRef.current?.resize?.(DEFAULT_COL_SIZES[1]);
     rightPanelRef.current?.resize?.(DEFAULT_COL_SIZES[2]);
-    chartPanelRef.current?.resize?.(DEFAULT_CENTER_SIZES[0]);
-    posPanelRef.current?.resize?.(DEFAULT_CENTER_SIZES[1]);
+    chartPanelRef.current?.resize?.(DEFAULT_DESKTOP_ROW_SIZES[0]);
+    posPanelRef.current?.resize?.(DEFAULT_DESKTOP_ROW_SIZES[1]);
   }, []);
 
   function renderContent(id: PanelId) {
@@ -1172,13 +1173,19 @@ const Index = () => {
 
           {/* Center — Chart + Positions */}
           <Panel ref={centerPanelRef} defaultSize={DEFAULT_COL_SIZES[1]} minSize={25}>
-            <PanelGroup direction="vertical" className="h-full">
-              <Panel ref={chartPanelRef} defaultSize={DEFAULT_CENTER_SIZES[0]} minSize={25}>
+            {/* This is the only desktop row split. The right column reads the
+                same flex weights and reserves the same divider height. */}
+            <PanelGroup direction="vertical" className="h-full min-h-0" onLayout={setDesktopRowSizes}>
+              <Panel ref={chartPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[0]} minSize={32} style={{ flexGrow: desktopRowSizes[0] }}>
                 <DraggableCard id={slots[1]} title={PANEL_TITLES[slots[1]]} {...cardProps}>
                   {renderContent(slots[1])}
                 </DraggableCard>
               </Panel>
-              <PanelResizeHandle className="h-1.5 flex items-center justify-center group cursor-row-resize hidden lg:flex">
+              <PanelResizeHandle
+                className={cn(DESKTOP_ROW_DIVIDER, "flex touch-none items-center justify-center group cursor-row-resize")}
+                aria-label="Resize chart, trade form, positions, and order book rows"
+                title="Drag to resize both desktop rows"
+              >
                 <div className="h-0.5 w-8 bg-border/50 rounded group-hover:bg-primary/50 group-active:bg-primary transition-colors" />
               </PanelResizeHandle>
               {/* Was "hidden lg:block" — that silently removed the entire
@@ -1186,12 +1193,12 @@ const Index = () => {
                   (<1024px), with no other way to reach it on desktop. Always
                   render it now; only the mobile PanelGroup branch below is
                   skipped in favor of the bottom tab bar. */}
-              <Panel ref={posPanelRef} defaultSize={DEFAULT_CENTER_SIZES[1]} minSize={MINIMIZED_POSITIONS_SIZE}>
+              <Panel ref={posPanelRef} defaultSize={DEFAULT_DESKTOP_ROW_SIZES[1]} minSize={18} style={{ flexGrow: desktopRowSizes[1] }}>
                 <DraggableCard
                   id={slots[2]}
                   title={PANEL_TITLES[slots[2]]}
                   minimized={positionsMinimized}
-                  onToggleMinimize={slots[2] === "positions" ? togglePositionsMinimized : undefined}
+                  onToggleMinimize={slots[2] === "positions" ? () => setPositionsMinimized(value => !value) : undefined}
                   {...cardProps}
                 >
                   {renderContent(slots[2])}
@@ -1204,7 +1211,7 @@ const Index = () => {
             <div className="w-0.5 h-8 bg-border/50 rounded group-hover:bg-primary/50 group-active:bg-primary transition-colors" />
           </PanelResizeHandle>
 
-          {/* Right — Trade + OrderBook (fully custom, self-contained) */}
+          {/* Right — Trade + Order Book, aligned to the center rows */}
           <Panel ref={rightPanelRef} defaultSize={DEFAULT_COL_SIZES[2]} minSize={14} maxSize={32}>
             <RightColumn
               symbol={symbol}
@@ -1215,6 +1222,11 @@ const Index = () => {
               orders={orders}
               optionLayoutActive={optionLayoutActive}
               disabled={browsingComingSoon}
+              desktopRows={{
+                sizes: desktopRowSizes,
+                orderBookOpen: desktopOrderBookOpen,
+                toggleOrderBook: () => setDesktopOrderBookOpen(value => !value),
+              }}
             />
           </Panel>
 
