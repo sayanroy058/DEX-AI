@@ -303,6 +303,9 @@ export function canonicalize(value: unknown): string {
 export type IntentOptions = {
   /** Explicit retry of the unresolved identical intent. Reuses its ID. */
   retry?: boolean;
+  /** Re-read the selected record and active account under the cross-tab lock. */
+  expectedId?: string;
+  checkOwner?: () => Promise<void>;
 };
 
 /**
@@ -322,7 +325,15 @@ export async function submitWithIntent<T>(
   const providedKind = (fingerprint as { kind?: unknown } | null)?.kind;
   const kind: IntentKind = providedKind === "modify" || providedKind === "attached" ? providedKind : "place";
   return withLock(async () => {
+    if (opts.checkOwner) await opts.checkOwner();
     const own = admit(key, opts);
+    // A retry queued before another tab resolved or dismissed the original
+    // must never turn into a fresh placement with a new ID.
+    if (opts.retry && (!own || own.state === "cancelled" || own.kind !== kind ||
+      !CLIENT_ORDER_ID_RE.test(own.id) || canonicalize(own.fingerprint) !== key ||
+      (opts.expectedId !== undefined && own.id !== opts.expectedId))) {
+      throw new IntentStorageError("This order has changed or was already resolved. Check open orders before continuing.");
+    }
     const id = own?.id || newClientOrderId();
     const base = { id, kind, at: Date.now(), fingerprint };
     writeEntry(key, { ...base, state: "inflight" });
@@ -418,9 +429,16 @@ export async function cancelAndReplace<T>(
 ): Promise<T> {
   const cancelKey = canonicalize({ kind: "modify-cancel", orderId });
   const replaceKey = canonicalize(replaceFingerprint);
-  await withLock(async () => {
+  const resumingReplacement = await withLock(async () => {
+    if (opts.checkOwner) await opts.checkOwner();
     const own = admit(cancelKey, opts, [replaceKey]);
-    if (own?.state === "cancelled") return;
+    if ((opts.retry && !own) || (own && (own.id !== orderId || canonicalize(own.fingerprint) !== replaceKey))) {
+      throw new IntentStorageError("The original edit is no longer available. Check open orders.");
+    }
+    if (own?.state === "cancelled") return true;
+    if (opts.expectedId !== undefined && opts.expectedId !== own?.id) {
+      throw new IntentStorageError("The cancellation has changed. Check open orders.");
+    }
     admit(replaceKey, opts, [cancelKey]);
     const base = { id: orderId, kind: "modify-cancel" as const, at: Date.now(), fingerprint: replaceFingerprint };
     writeEntry(cancelKey, { ...base, state: "inflight" });
@@ -432,8 +450,12 @@ export async function cancelAndReplace<T>(
       throw err;
     }
     writeEntry(cancelKey, { ...base, state: "cancelled" });
+    return false;
   });
-  const result = await submitWithIntent(replaceFingerprint, replace, opts);
+  // Retrying a lost cancel can legitimately create the first replacement;
+  // retrying a lost replacement must find and reuse its existing ID.
+  const result = await submitWithIntent(replaceFingerprint, replace,
+    resumingReplacement ? opts : { checkOwner: opts.checkOwner });
   await withLock(() => removeEntry(cancelKey));
   return result;
 }

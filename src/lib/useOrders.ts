@@ -13,6 +13,7 @@ import {
   type UnresolvedIntent,
 } from "./orderIntent";
 import { wallet } from "./useWallet";
+import { me } from "./authApi";
 import { submitAttachedWithIntent, type AttachedOrderParams } from "./attachedOrderIntent";
 import { usePollingResource } from "./usePollingResource";
 
@@ -32,6 +33,21 @@ export type OpenOrder = {
 };
 
 const TERMINAL = new Set(["FILLED", "CANCELLED", "REJECTED"]);
+
+function ownedIntent(account: string, opts: IntentOptions): IntentOptions {
+  return {
+    ...opts,
+    checkOwner: async () => {
+      const current = () => wallet.get().connected && wallet.get().userId === account;
+      if (!account || !current()) throw new Error("Connect the original wallet before submitting.");
+      // Cookies are shared across tabs. Recheck the server session on
+      // explicit recovery, not just the account captured by this render.
+      if (opts.retry && ((await me({ cache: "no-store" })).user.id !== account || !current())) {
+        throw new Error("The signed-in account changed. Reconnect the original wallet before retrying.");
+      }
+    },
+  };
+}
 
 export function useOrders(account: string) {
   // Authoritative state is a map keyed by order id, so HTTP snapshots, WS
@@ -155,10 +171,13 @@ export function useOrders(account: string) {
       // Same payload retried after an uncertain failure reuses the client
       // order ID, so the engine replays the original outcome instead of
       // placing a second order.
+      // Callers can pass a wider runtime object than Omit<> describes.
+      // Never allow a form placeholder to replace the authenticated owner.
+      const { account: _ignored, clientOrderId: _unused, ...fields } = p as SubmitOrderParams;
       const res = await submitWithIntent(
-        { kind: "place", account, ...p },
-        (clientOrderId) => submitOrder({ ...p, account, clientOrderId }),
-        opts,
+        { ...fields, kind: "place", account },
+        (clientOrderId) => submitOrder({ ...fields, account, clientOrderId }),
+        ownedIntent(account, opts),
       );
       if (!TERMINAL.has(res.status)) {
         ordersRef.current.set(res.orderId, {
@@ -181,7 +200,7 @@ export function useOrders(account: string) {
 
   const placeAttached = useCallback(
     async (parent: AttachedOrderParams, takeProfit?: AttachedOrderParams, stopLoss?: AttachedOrderParams, opts: IntentOptions = {}) => {
-      const response = await submitAttachedWithIntent(account, parent, takeProfit, stopLoss, opts);
+      const response = await submitAttachedWithIntent(account, parent, takeProfit, stopLoss, ownedIntent(account, opts));
       triggerRefetch(); // the parent and confirmed legs may all be open
       wallet.refreshBalances().catch(() => {});
       return response;
@@ -236,7 +255,7 @@ export function useOrders(account: string) {
           if (ordersRef.current.delete(o.id)) publish();
         },
         (clientOrderId) => submitOrder({ account, ...fields, clientOrderId }),
-        opts,
+        ownedIntent(account, opts),
       );
       if (!TERMINAL.has(res.status)) {
         ordersRef.current.set(res.orderId, {
@@ -280,24 +299,24 @@ export function useOrders(account: string) {
     async (i: UnresolvedIntent) => {
       if (!isRetryable(i)) throw new Error("This order cannot be retried. Check open orders, then dismiss it.");
       const fp = i.fingerprint as Record<string, unknown>;
-      if (fp.account !== account) throw new Error("This unresolved order belongs to a different account.");
+      if (!account || fp?.account !== account) throw new Error("This unresolved order belongs to a different account.");
       if (i.kind === "attached") {
         if (!fp.parent || typeof fp.parent !== "object") throw new Error("This attached order payload is unavailable.");
         return placeAttached(
           fp.parent as AttachedOrderParams,
           fp.takeProfit as AttachedOrderParams | undefined,
           fp.stopLoss as AttachedOrderParams | undefined,
-          { retry: true },
+          { retry: true, expectedId: i.id },
         );
       }
       if (i.kind === "place") {
         const { kind: _kind, account: _account, ...p } = fp;
-        return place(p as Omit<SubmitOrderParams, "account">, { retry: true });
+        return place(p as Omit<SubmitOrderParams, "account">, { retry: true, expectedId: i.id });
       }
       return modify(
         { id: String(fp.cancelled), symbol: String(fp.symbol), market: String(fp.market), side: fp.side as OpenOrder["side"] },
         { price: fp.price as string | undefined, qty: String(fp.qty) },
-        { retry: true },
+        { retry: true, expectedId: i.id },
       );
     },
     [account, place, placeAttached, modify],
