@@ -405,3 +405,45 @@ describe("submitOrder budget and ID fields", () => {
     expect(body.takeProfit).not.toHaveProperty("clientOrderId");
   });
 });
+
+describe("attached order intent", () => {
+  it("stores the exact parent and exits and reuses the parent ID after a lost response", async () => {
+    const attempt = await tab();
+    const { submitAttachedWithIntent } = await import("./attachedOrderIntent");
+    const parent = { symbol: "BTC-USDC", market: "FUTURES", side: "BUY", qty: "1", type: "LIMIT", price: "100" } as const;
+    const tp = { ...parent, side: "SELL", price: "110" } as const;
+    const sl = { ...parent, side: "SELL", type: "STOP", stopPrice: "90" } as const;
+    const fetchSpy = vi.fn()
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ orderId: "one", filled: "1" }) });
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(submitAttachedWithIntent("account", parent, tp, sl)).rejects.toBeInstanceOf(attempt.api.ApiError);
+    const [pending] = attempt.lib.listUnresolvedIntents();
+    expect(pending.kind).toBe("attached");
+    expect(attempt.lib.isRetryable(pending)).toBe(true);
+    expect(pending.fingerprint).toEqual({ kind: "attached", account: "account", parent, takeProfit: tp, stopLoss: sl });
+
+    const retry = await tab();
+    const reloaded = await import("./attachedOrderIntent");
+    await reloaded.submitAttachedWithIntent("account", parent, tp, sl, { retry: true });
+    const first = JSON.parse(String(fetchSpy.mock.calls[0][1].body));
+    const second = JSON.parse(String(fetchSpy.mock.calls[1][1].body));
+    expect(fetchSpy.mock.calls[0][0]).toMatch(/\/trade\/attached-order$/);
+    expect(second).toEqual(first);
+    expect(second.parent.clientOrderId).toBe(pending.id);
+    expect(second.takeProfit).not.toHaveProperty("clientOrderId");
+    expect(second.stopLoss).not.toHaveProperty("clientOrderId");
+    expect(retry.lib.listUnresolvedIntents()).toHaveLength(0);
+  });
+
+  it("rejects wrong-side, equal, and invalid target prices for both directions", async () => {
+    const { protectionTargetError } = await import("./attachedOrderIntent");
+    expect(protectionTargetError("buy", 100, "110", "90")).toBe("");
+    expect(protectionTargetError("sell", 100, "90", "110")).toBe("");
+    expect(protectionTargetError("buy", 100, "100")).toMatch(/above/i);
+    expect(protectionTargetError("buy", 100, undefined, "110")).toMatch(/below/i);
+    expect(protectionTargetError("sell", 100, "110")).toMatch(/below/i);
+    expect(protectionTargetError("sell", 100, undefined, "90")).toMatch(/above/i);
+    expect(protectionTargetError("buy", 100, "NaN")).toMatch(/positive/i);
+  });
+});

@@ -12,7 +12,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { toast } from "sonner";
 import { backendMarketFor, backendOptionsMarketFor, optionInstrumentSymbol, registeredTradeSymbolFor } from "@/lib/backendMarkets";
 import { useOrders } from "@/lib/useOrders";
-import { getOptionChain, OptionChainEntry, submitAttachedOrder, SubmitOrderParams } from "@/lib/apiClient";
+import { getOptionChain, OptionChainEntry, SubmitOrderParams } from "@/lib/apiClient";
+import { protectionTargetError } from "@/lib/attachedOrderIntent";
 import { useWallet } from "@/lib/useWallet";
 import { useMarketMetadata } from "@/lib/useMarketMetadata";
 import { useIndexPrice } from "@/lib/useIndexPrice";
@@ -489,26 +490,24 @@ export function TradePanel({
       return;
     }
 
+    const hasTpsl = tpEnabled || slEnabled;
+    if (hasTpsl && ((isSpot && side === "sell") || (isFutures && reduceOnly))) {
+      toast.error("Take profit and stop loss can only be attached to a position entry.");
+      return;
+    }
+    const protectionError = protectionTargetError(
+      side, requestedPrice, tpEnabled ? tp : undefined, slEnabled ? sl : undefined,
+    );
+    if (protectionError) {
+      toast.error(protectionError);
+      return;
+    }
     const isMarketExecution = orderType === "market";
     if (isFutures && isMarketExecution && leverage > 1 && !confirmedMarketOrder) {
       setMarketConfirmOpen(true);
       return;
     }
 
-    // TP/SL is an optional attachment on top of a regular Market or Limit
-    // entry, not a distinct order type on the engine — the entry order goes
-    // in as whatever orderType the user actually picked, plus one real STOP
-    // order per enabled leg, submitted on the *opposite* side and
-    // reduce-only so it can only close the position it's protecting, never
-    // open a new one. Previously (when TP/SL was its own tab) this branch
-    // silently forced the entry to MARKET and could discard the targets
-    // entirely on a plain submit — the position had zero actual protection
-    // despite the UI implying otherwise.
-    const hasTpsl = tpEnabled || slEnabled;
-    if ((tpEnabled && !isPositivePrice(Number(tp))) || (slEnabled && !isPositivePrice(Number(sl)))) {
-      toast.error("Enter a valid positive price for each enabled TP/SL target.");
-      return;
-    }
     const exitSide = side === "buy" ? "SELL" : "BUY";
     const futuresParams = isFutures
       ? { leverage, marginMode: marginMode.toUpperCase() as "ISOLATED" | "CROSS", ...(reduceOnly ? { reduceOnly: true } : {}) }
@@ -526,7 +525,7 @@ export function TradePanel({
         ...futuresParams,
       };
       const res = hasTpsl
-        ? await submitAttachedOrder(parentOrder,
+        ? await orders.placeAttached(parentOrder,
             // Take-profit is a LIMIT leg (it closes at a favorable price the
             // market rises/falls TO, so it can rest as a normal resting
             // order), not a STOP — sending it as { type: "STOP", stopPrice }
@@ -559,7 +558,9 @@ export function TradePanel({
         if (slEnabled && !res.stopLossId) missing.push("Stop Loss");
         if (missing.length > 0) {
           toast.warning(`${missing.join(" and ")} not attached`, {
-            description: "The entry order placed, but the requested protection could not be set up. Add it manually from your open positions.",
+            description: Number(res.filled) > 0
+              ? "The entry recorded a fill, but these protective legs are not active. Check your open orders."
+              : "The entry recorded no fill. These protective legs are not active.",
           });
         }
       }

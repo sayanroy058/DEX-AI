@@ -55,7 +55,7 @@ export function classifySubmitError(err: unknown): SubmitOutcome {
   return "ambiguous";
 }
 
-export type IntentKind = "place" | "modify" | "modify-cancel" | "legacy" | "unreadable";
+export type IntentKind = "place" | "attached" | "modify" | "modify-cancel" | "legacy" | "unreadable";
 
 export type UnresolvedIntent = {
   /** Storage key suffix (the canonical fingerprint). Used for dismissal. */
@@ -71,7 +71,7 @@ export type UnresolvedIntent = {
 
 /** True when the intent can be retried from its stored payload. */
 export function isRetryable(i: UnresolvedIntent): boolean {
-  return i.state !== "conflict" && (i.kind === "place" || i.kind === "modify" || i.kind === "modify-cancel");
+  return i.state !== "conflict" && (i.kind === "place" || i.kind === "attached" || i.kind === "modify" || i.kind === "modify-cancel");
 }
 
 /** Thrown before sending when an unresolved intent blocks this order. */
@@ -319,7 +319,8 @@ export async function submitWithIntent<T>(
   opts: IntentOptions = {},
 ): Promise<T> {
   const key = canonicalize(fingerprint);
-  const kind: IntentKind = (fingerprint as { kind?: unknown } | null)?.kind === "modify" ? "modify" : "place";
+  const providedKind = (fingerprint as { kind?: unknown } | null)?.kind;
+  const kind: IntentKind = providedKind === "modify" || providedKind === "attached" ? providedKind : "place";
   return withLock(async () => {
     const own = admit(key, opts);
     const id = own?.id || newClientOrderId();

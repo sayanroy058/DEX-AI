@@ -13,6 +13,7 @@ import {
   type UnresolvedIntent,
 } from "./orderIntent";
 import { wallet } from "./useWallet";
+import { submitAttachedWithIntent, type AttachedOrderParams } from "./attachedOrderIntent";
 import { usePollingResource } from "./usePollingResource";
 
 export type OpenOrder = {
@@ -178,6 +179,16 @@ export function useOrders(account: string) {
     [account, publish]
   );
 
+  const placeAttached = useCallback(
+    async (parent: AttachedOrderParams, takeProfit?: AttachedOrderParams, stopLoss?: AttachedOrderParams, opts: IntentOptions = {}) => {
+      const response = await submitAttachedWithIntent(account, parent, takeProfit, stopLoss, opts);
+      triggerRefetch(); // the parent and confirmed legs may all be open
+      wallet.refreshBalances().catch(() => {});
+      return response;
+    },
+    [account, triggerRefetch],
+  );
+
   const cancel = useCallback(
     async (symbol: string, market: string, orderId: string) => {
       const res = await cancelOrder(symbol, market, orderId);
@@ -270,6 +281,15 @@ export function useOrders(account: string) {
       if (!isRetryable(i)) throw new Error("This order cannot be retried. Check open orders, then dismiss it.");
       const fp = i.fingerprint as Record<string, unknown>;
       if (fp.account !== account) throw new Error("This unresolved order belongs to a different account.");
+      if (i.kind === "attached") {
+        if (!fp.parent || typeof fp.parent !== "object") throw new Error("This attached order payload is unavailable.");
+        return placeAttached(
+          fp.parent as AttachedOrderParams,
+          fp.takeProfit as AttachedOrderParams | undefined,
+          fp.stopLoss as AttachedOrderParams | undefined,
+          { retry: true },
+        );
+      }
       if (i.kind === "place") {
         const { kind: _kind, account: _account, ...p } = fp;
         return place(p as Omit<SubmitOrderParams, "account">, { retry: true });
@@ -280,7 +300,7 @@ export function useOrders(account: string) {
         { retry: true },
       );
     },
-    [account, place, modify],
+    [account, place, placeAttached, modify],
   );
 
   // Removes an unresolved entry. Only call after checking open orders.
@@ -288,5 +308,5 @@ export function useOrders(account: string) {
     await dismissIntent(i.key);
   }, []);
 
-  return { orders, place, cancel, modify, refetch, unresolved, unresolvedError, retryUnresolved, dismissUnresolved };
+  return { orders, place, placeAttached, cancel, modify, refetch, unresolved, unresolvedError, retryUnresolved, dismissUnresolved };
 }
