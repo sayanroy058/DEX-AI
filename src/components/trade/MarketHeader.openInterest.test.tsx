@@ -1,0 +1,25 @@
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { expect, it, vi } from "vitest";
+import { MarketHeader } from "./MarketHeader";
+import { TooltipProvider } from "@/components/ui/tooltip";
+
+vi.mock("@/lib/useMarkets", () => ({ useMarket: (symbol: string) => ({
+  symbol, base: "BTC", quote: "BI2XUSD", category: symbol.endsWith("PERP") ? "perp" : "spot",
+  asset: "crypto", dataStatus: "live", change24h: 0, openInterest: 820_000_000,
+}) }));
+vi.mock("@/lib/useLivePrice", () => ({ useLivePrice: () => 100 }));
+vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => null }));
+vi.mock("@/lib/useTicker", () => ({ useTicker: () => null }));
+
+function header(symbol: string) {
+  return <MemoryRouter><TooltipProvider><MarketHeader symbol={symbol} /></TooltipProvider></MemoryRouter>;
+}
+
+it("does not display a fixture as live open interest and doesn't show the metric for Spot", () => {
+  const { rerender } = render(header("BTC-PERP"));
+  expect(screen.getByText("Open Interest").parentElement).toHaveTextContent("Unavailable");
+  expect(screen.queryByText("820M", { exact: false })).not.toBeInTheDocument();
+  rerender(header("BTC-BI2XUSD"));
+  expect(screen.queryByText("Open Interest")).not.toBeInTheDocument();
+});

@@ -1,5 +1,5 @@
 import { useMarket } from "@/lib/useMarkets";
-import { formatCompact, formatPrice } from "@/lib/mockData";
+import { formatPrice } from "@/lib/mockData";
 import { useIndexPrice } from "@/lib/useIndexPrice";
 import { useLivePrice } from "@/lib/useLivePrice";
 import { useTicker } from "@/lib/useTicker";
@@ -98,7 +98,7 @@ export function MarketHeader({ symbol, calculatorOpen, onToggleCalculator, onRes
         </div>
       </div>
 
-      {market.openInterest && <Stat label="Open Interest" value={`$${formatCompact(market.openInterest)}`} />}
+      {market.category === "perp" && <Stat label="Open Interest" value="Unavailable" />}
       {fundingPct !== undefined && (
         <Stat
           label="Funding"

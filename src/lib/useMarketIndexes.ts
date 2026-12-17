@@ -12,7 +12,7 @@ export type MarketDataStatus = "live" | "stale" | "unavailable";
 
 export type IndexedMarket = Omit<
   Market,
-  "price" | "change24h" | "volume24h" | "funding" | "openInterest" | "trending" | "dataStatus" | "updatedAt"
+  "price" | "change24h" | "volume24h" | "funding" | "trending" | "dataStatus" | "updatedAt"
 > & {
   price: number | null;
   change24h: number | null;

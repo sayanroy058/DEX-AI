@@ -14,7 +14,6 @@ export type Market = {
   trending?: boolean;
   favorite?: boolean;
   funding?: number;
-  openInterest?: number;
   // Executable markets are overwritten by the engine's market-summary feed.
   // Non-executable markets intentionally retain their existing display data.
   dataStatus?: "live" | "unavailable" | "stale";
@@ -61,12 +60,12 @@ export const INITIAL_MARKETS: Market[] = [
   // collateralized/settled in BI2XUSD, not USDC. ETH/AVAX/LINK/SOL/DOGE/TAO/
   // ADA/XRP are FUTURES-ONLY (no SPOT row above for any of them) but still
   // real, live-priced markets off Price-Fetcher's Binance feed.
-  { symbol: "BTC-PERP", base: "BTC", quote: "BI2XUSD", price: 67432.5, change24h: 2.34, volume24h: 1_240_000_000, category: "perp", asset: "crypto", trending: true, favorite: true, funding: 0.012, openInterest: 820_000_000 },
+  { symbol: "BTC-PERP", base: "BTC", quote: "BI2XUSD", price: 67432.5, change24h: 2.34, volume24h: 1_240_000_000, category: "perp", asset: "crypto", trending: true, favorite: true, funding: 0.012 },
   { symbol: "BI2X-PERP", base: "BI2X", quote: "BI2XUSD", price: 100, change24h: 0, volume24h: 0, category: "perp", asset: "crypto", funding: 0 },
-  { symbol: "ETH-PERP", base: "ETH", quote: "BI2XUSD", price: 3521.8, change24h: 1.87, volume24h: 720_000_000, category: "perp", asset: "crypto", trending: true, favorite: true, funding: 0.008, openInterest: 540_000_000 },
+  { symbol: "ETH-PERP", base: "ETH", quote: "BI2XUSD", price: 3521.8, change24h: 1.87, volume24h: 720_000_000, category: "perp", asset: "crypto", trending: true, favorite: true, funding: 0.008 },
   { symbol: "AVAX-PERP", base: "AVAX", quote: "BI2XUSD", price: 24.15, change24h: 1.02, volume24h: 180_000_000, category: "perp", asset: "crypto", funding: 0.0004 },
   { symbol: "LINK-PERP", base: "LINK", quote: "BI2XUSD", price: 14.32, change24h: 0.68, volume24h: 210_000_000, category: "perp", asset: "crypto", funding: 0.0003 },
-  { symbol: "SOL-PERP", base: "SOL", quote: "BI2XUSD", price: 168.42, change24h: -3.12, volume24h: 410_000_000, category: "perp", asset: "crypto", trending: true, funding: -0.005, openInterest: 290_000_000 },
+  { symbol: "SOL-PERP", base: "SOL", quote: "BI2XUSD", price: 168.42, change24h: -3.12, volume24h: 410_000_000, category: "perp", asset: "crypto", trending: true, funding: -0.005 },
   { symbol: "DOGE-PERP", base: "DOGE", quote: "BI2XUSD", price: 0.1285, change24h: 2.41, volume24h: 380_000_000, category: "perp", asset: "crypto", funding: 0.0006 },
   { symbol: "TAO-PERP", base: "TAO", quote: "BI2XUSD", price: 412.7, change24h: -1.15, volume24h: 45_000_000, category: "perp", asset: "crypto", funding: 0.0002 },
   { symbol: "ADA-PERP", base: "ADA", quote: "BI2XUSD", price: 0.4212, change24h: 0.85, volume24h: 150_000_000, category: "perp", asset: "crypto", funding: 0.0003 },
