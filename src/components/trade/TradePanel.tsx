@@ -17,6 +17,7 @@ import { protectionFeedback, protectionTargetError } from "@/lib/attachedOrderIn
 import { useWallet } from "@/lib/useWallet";
 import { useMarketMetadata } from "@/lib/useMarketMetadata";
 import { useIndexPrice } from "@/lib/useIndexPrice";
+import { useSpotFeeQuote } from "@/lib/useSpotFeeQuote";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 export type Side = "buy" | "sell";
@@ -115,12 +116,14 @@ function TradeTicket({
   const [reduceOnly, setReduceOnly] = useState(false);
   // Fixed default cap sent with market orders; no longer user-editable.
   const slippageBps = "50";
-  const feeRate = isOptions ? optionsTakerFeePct / 100 : Number(marketMetadata?.takerFeePct ?? 0) / 100;
+  const spotFees = useSpotFeeQuote(mode === "spot" && walletState.connected ? walletState.userId : undefined);
+  const feeRate = mode === "spot" ? spotFees.rates?.taker ?? 0
+    : isOptions ? optionsTakerFeePct / 100 : Number(marketMetadata?.takerFeePct ?? 0) / 100;
   // Reserve the larger of maker/taker fees. A market buy additionally
   // needs enough for the price cap, not only the last trade.
-  const holdRate = Math.max(feeRate, Number(marketMetadata?.makerFeePct ?? 0) / 100);
+  const holdRate = Math.max(feeRate, mode === "spot" ? spotFees.rates?.maker ?? 0 : Number(marketMetadata?.makerFeePct ?? 0) / 100);
   const capFactor = orderType === "market" && side === "buy" ? 1 + Number(slippageBps) / 10000 : 1;
-  const maxSpendable = isSpotBuy ? BALANCE / ((1 + holdRate) * capFactor)
+  const maxSpendable = isSpotBuy ? (spotFees.rates ? BALANCE / ((1 + holdRate) * capFactor) : 0)
     : mode === "futures" && !reduceOnly ? BALANCE / ((1 + holdRate * leverage) * capFactor)
     : BALANCE;
   const [marketConfirmOpen, setMarketConfirmOpen] = useState(false);
@@ -305,6 +308,11 @@ function TradeTicket({
   // the UI says so directly instead of showing a misleading "$0.00000000".
   const hasLiquidationRisk = effLeverage > 1 || side === "sell";
   const fee = orderValue * feeRate;
+  const spotFee = spotFees.rates
+    ? orderType === "market" ? `$${fee.toFixed(4)} taker`
+      : `$${(orderValue * spotFees.rates.maker).toFixed(4)} maker / $${fee.toFixed(4)} taker`
+    : "Unavailable";
+  const feePct = (rate: number) => `${(rate * 100).toLocaleString(undefined, { maximumFractionDigits: 6 })}%`;
   const orderValueLabel = orderValue > 0 && orderValue < 1
     ? `$${orderValue.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
     : `$${orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -511,6 +519,15 @@ function TradeTicket({
     const futuresParams = isFutures
       ? { leverage, marginMode: marginMode.toUpperCase() as "ISOLATED" | "CROSS", ...(reduceOnly ? { reduceOnly: true } : {}) }
       : {};
+
+    if (isSpot) {
+      const quote = await spotFees.refreshForSubmit();
+      if (quote !== "ready") {
+        toast.error(quote === "changed" ? "Spot fees changed. Review the updated estimate and submit again."
+          : "Spot fees are unavailable. Please try again shortly.");
+        return;
+      }
+    }
 
     try {
       const parentOrder: SubmitOrderParams = {
@@ -1038,7 +1055,10 @@ function TradeTicket({
                   : undefined}
               />
             ))}
-            <Row label="Fee" value={`$${fee.toFixed(4)}`} />
+            <Row label={isSpot ? "Est. fee" : "Fee"} value={isSpot ? spotFee : `$${fee.toFixed(4)}`} />
+            {isSpot && spotFees.rates && (
+              <Row label="Fee rates" value={`${feePct(spotFees.rates.maker)} maker / ${feePct(spotFees.rates.taker)} taker`} />
+            )}
             {showRR && (
               <div className="border-t border-border/50 pt-0.5">
                 <Row
@@ -1051,7 +1071,7 @@ function TradeTicket({
           </div>
         )}
 
-        <Button onClick={() => void handleSubmit()}
+        <Button onClick={() => void handleSubmit()} disabled={isSpot && walletState.connected && !spotFees.rates}
           className={cn(
             "w-full h-8 rounded-lg font-bold text-sm mt-auto",
             side === "buy"

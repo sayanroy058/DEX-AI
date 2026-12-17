@@ -1,17 +1,27 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { TradePanel } from "./TradePanel";
 import type { useOrders } from "@/lib/useOrders";
 
-vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, balancesByArea: { FUTURES: { available: 1000, reserved: 0, total: 1000 } }, balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }] }) }));
+vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, userId: "spot-user", balancesByArea: { FUTURES: { available: 1000, reserved: 0, total: 1000 } }, balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }] }) }));
 const feeFixture = vi.hoisted(() => ({ rate: "0" }));
-vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ quoteCurrency: "BI2XUSD", takerFeePct: feeFixture.rate, lotSize: "0.001", tickSize: "0.01", maxLeverage: 10, maintenanceMarginRatePct: "0.5" }) }));
+vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ symbol: "BI2X-BI2XUSD", market: "SPOT", displaySymbol: "BI2X-BI2XUSD", maxPrice: "1000", maxQuantity: "100000", minNotional: "0.1", enabledOrderTypes: ["LIMIT", "MARKET"], quoteCurrency: "BI2XUSD", takerFeePct: feeFixture.rate, lotSize: "0.001", tickSize: "0.01", maxLeverage: 10, maintenanceMarginRatePct: "0.5" }) }));
 vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => ({ base: "BI2X", fresh: true, lastPrice: 100 }) }));
+const getSpotFeeQuote = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/apiClient", async (original) => ({
+  ...await original<typeof import("@/lib/apiClient")>(),
+  getSpotFeeQuote,
+}));
+beforeEach(() => {
+  getSpotFeeQuote.mockReset();
+  getSpotFeeQuote.mockResolvedValue({ accountId: "spot-user", makerRate: "0.0016", takerRate: "0.0032" });
+});
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 describe("trade order inputs", () => {
-  it.each([["spot", "BI2X-BI2XUSD"], ["futures", "BI2X-PERP"]] as const)("shows exactly four fee decimals in %s", (mode, symbol) => {
+  it("shows exactly four fee decimals in Futures", () => {
+    const mode = "futures", symbol = "BI2X-PERP";
     feeFixture.rate = "0.01";
     try {
       const trade = () => <TooltipProvider><TradePanel symbol={symbol} price={100} mode={mode} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>;
@@ -29,8 +39,44 @@ describe("trade order inputs", () => {
     }
   });
 
-  it("keeps the form mounted and preserves numeric typing and deletion", () => {
+  it("shows both resolved Spot fee rates and four decimals, not the symbol default", async () => {
+    feeFixture.rate = "0.10";
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    await waitFor(() => expect(screen.getByText("0.16% maker / 0.32% taker")).toBeInTheDocument());
+    fireEvent.change(screen.getByRole("textbox", { name: "Custom order size" }), { target: { value: "100" } });
+    expect(screen.getByText("$0.1600 maker / $0.3200 taker")).toBeInTheDocument();
+    feeFixture.rate = "0";
+  });
+
+  it("renders real zero fees but blocks a quote for another account", async () => {
+    const trade = () => <TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>;
+    getSpotFeeQuote.mockResolvedValueOnce({ accountId: "spot-user", makerRate: "0", takerRate: "0" });
+    const { unmount } = render(trade());
+    await waitFor(() => expect(screen.getByText("$0.0000 maker / $0.0000 taker")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeEnabled();
+    unmount();
+    getSpotFeeQuote.mockResolvedValueOnce({ accountId: "other-user", makerRate: "0", takerRate: "0" });
+    render(trade());
+    await waitFor(() => expect(getSpotFeeQuote).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeDisabled();
+  });
+
+  it("refreshes a changed Spot fee before placement and does not submit silently", async () => {
+    const place = vi.fn().mockResolvedValue({ orderId: "spot-order", status: "OPEN", filled: "0" });
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{ place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    await screen.findByText("0.16% maker / 0.32% taker");
+    getSpotFeeQuote.mockResolvedValue({ accountId: "spot-user", makerRate: "0.002", takerRate: "0.004" });
+    fireEvent.click(screen.getByRole("button", { name: "Buy BI2X" }));
+    await screen.findByText("0.2% maker / 0.4% taker");
+    expect(place).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Buy BI2X" }));
+    await waitFor(() => expect(place).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps the form mounted and preserves numeric typing and deletion", async () => {
     render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    await screen.findByText("0.16% maker / 0.32% taker");
     const size = screen.getByRole("textbox", { name: "Custom order size" });
     for (const value of ["", "1", "12", "12.", "12.3", "12.", "12", ""]) {
       fireEvent.change(size, { target: { value } });

@@ -49,6 +49,12 @@ export function setAuthExpiredHandler(fn: (() => void) | null) {
   onAuthExpired = fn;
 }
 
+export type SpotFeeQuote = { accountId: string; makerRate: string; takerRate: string };
+
+export function getSpotFeeQuote(signal?: AbortSignal) {
+  return tradeReq<SpotFeeQuote>("/trade/spot-fees", { signal, cache: "no-store" });
+}
+
 export type DepthLevel = { price: string; size: string; total: string };
 export type DepthResponse = { symbol: string; market: string; bids: DepthLevel[]; asks: DepthLevel[] };
 
