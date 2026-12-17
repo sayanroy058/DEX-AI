@@ -307,12 +307,10 @@ function TradeTicket({
   // liquidation risk at all at 1x. hasLiquidationRisk gates the display so
   // the UI says so directly instead of showing a misleading "$0.00000000".
   const hasLiquidationRisk = effLeverage > 1 || side === "sell";
-  const fee = orderValue * feeRate;
-  const spotFee = spotFees.rates
-    ? orderType === "market" ? `$${fee.toFixed(4)} taker`
-      : `$${(orderValue * spotFees.rates.maker).toFixed(4)} maker / $${fee.toFixed(4)} taker`
-    : "Unavailable";
-  const feePct = (rate: number) => `${(rate * 100).toLocaleString(undefined, { maximumFractionDigits: 6 })}%`;
+  // Spot limits can execute immediately or rest, so preview the larger
+  // applicable fee. Market and Futures retain their existing rates.
+  const fee = orderValue * (isSpot && orderType === "limit" ? holdRate : feeRate);
+  const feeDisplay = isSpot && !spotFees.rates ? "Unavailable" : `$${fee.toFixed(4)}`;
   const orderValueLabel = orderValue > 0 && orderValue < 1
     ? `$${orderValue.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
     : `$${orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -1055,10 +1053,7 @@ function TradeTicket({
                   : undefined}
               />
             ))}
-            <Row label={isSpot ? "Est. fee" : "Fee"} value={isSpot ? spotFee : `$${fee.toFixed(4)}`} />
-            {isSpot && spotFees.rates && (
-              <Row label="Fee rates" value={`${feePct(spotFees.rates.maker)} maker / ${feePct(spotFees.rates.taker)} taker`} />
-            )}
+            <Row label="Est. fee" value={feeDisplay} />
             {showRR && (
               <div className="border-t border-border/50 pt-0.5">
                 <Row

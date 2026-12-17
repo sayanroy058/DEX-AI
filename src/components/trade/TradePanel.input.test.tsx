@@ -26,25 +26,30 @@ describe("trade order inputs", () => {
     try {
       const trade = () => <TooltipProvider><TradePanel symbol={symbol} price={100} mode={mode} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>;
       const { unmount } = render(trade());
-      const feeRow = screen.getByText("Fee").parentElement;
+      const feeRow = screen.getByText("Est. fee").parentElement;
       fireEvent.change(screen.getByRole("textbox", { name: "Custom order size" }), { target: { value: "1.23" } });
-      expect(feeRow?.textContent).toMatch(/^Fee\$\d+\.\d{4}$/);
-      expect(feeRow?.textContent).not.toBe("Fee$0.0000");
+      expect(feeRow?.textContent).toMatch(/^Est\. fee\$\d+\.\d{4}$/);
+      expect(feeRow?.textContent).not.toBe("Est. fee$0.0000");
       feeFixture.rate = "0";
       unmount();
       render(trade());
-      expect(screen.getByText("Fee").parentElement?.textContent).toBe("Fee$0.0000");
+      expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.0000");
     } finally {
       feeFixture.rate = "0";
     }
   });
 
-  it("shows both resolved Spot fee rates and four decimals, not the symbol default", async () => {
+  it("shows one four-decimal Spot Fee using the authenticated limit and market rates", async () => {
     feeFixture.rate = "0.10";
+    getSpotFeeQuote.mockResolvedValue({ accountId: "spot-user", makerRate: "0.004", takerRate: "0.002" });
     render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
-    await waitFor(() => expect(screen.getByText("0.16% maker / 0.32% taker")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeEnabled());
     fireEvent.change(screen.getByRole("textbox", { name: "Custom order size" }), { target: { value: "100" } });
-    expect(screen.getByText("$0.1600 maker / $0.3200 taker")).toBeInTheDocument();
+    expect(screen.getAllByText("Est. fee")).toHaveLength(1);
+    expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.4000");
+    expect(screen.queryByText(/^(fee|fee rates|estimated fee)$|maker|taker/i)).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.2000");
     feeFixture.rate = "0";
   });
 
@@ -52,7 +57,7 @@ describe("trade order inputs", () => {
     const trade = () => <TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>;
     getSpotFeeQuote.mockResolvedValueOnce({ accountId: "spot-user", makerRate: "0", takerRate: "0" });
     const { unmount } = render(trade());
-    await waitFor(() => expect(screen.getByText("$0.0000 maker / $0.0000 taker")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.0000"));
     expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeEnabled();
     unmount();
     getSpotFeeQuote.mockResolvedValueOnce({ accountId: "other-user", makerRate: "0", takerRate: "0" });
@@ -65,10 +70,12 @@ describe("trade order inputs", () => {
   it("refreshes a changed Spot fee before placement and does not submit silently", async () => {
     const place = vi.fn().mockResolvedValue({ orderId: "spot-order", status: "OPEN", filled: "0" });
     render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{ place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>);
-    await screen.findByText("0.16% maker / 0.32% taker");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeEnabled());
+    fireEvent.change(screen.getByRole("textbox", { name: "Custom order size" }), { target: { value: "100" } });
+    expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.3200");
     getSpotFeeQuote.mockResolvedValue({ accountId: "spot-user", makerRate: "0.002", takerRate: "0.004" });
     fireEvent.click(screen.getByRole("button", { name: "Buy BI2X" }));
-    await screen.findByText("0.2% maker / 0.4% taker");
+    await waitFor(() => expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.4000"));
     expect(place).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Buy BI2X" }));
     await waitFor(() => expect(place).toHaveBeenCalledTimes(1));
@@ -76,7 +83,7 @@ describe("trade order inputs", () => {
 
   it("keeps the form mounted and preserves numeric typing and deletion", async () => {
     render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
-    await screen.findByText("0.16% maker / 0.32% taker");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeEnabled());
     const size = screen.getByRole("textbox", { name: "Custom order size" });
     for (const value of ["", "1", "12", "12.", "12.3", "12.", "12", ""]) {
       fireEvent.change(size, { target: { value } });
