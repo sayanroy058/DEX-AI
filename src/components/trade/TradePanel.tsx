@@ -12,12 +12,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { toast } from "sonner";
 import { backendMarketFor, backendOptionsMarketFor, optionInstrumentSymbol, registeredTradeSymbolFor } from "@/lib/backendMarkets";
 import { useOrders } from "@/lib/useOrders";
-import { getOptionChain, OptionChainEntry, SubmitOrderParams } from "@/lib/apiClient";
+import { ApiError, getOptionChain, OptionChainEntry, SubmitOrderParams } from "@/lib/apiClient";
 import { protectionFeedback, protectionTargetError } from "@/lib/attachedOrderIntent";
 import { useWallet } from "@/lib/useWallet";
 import { useMarketMetadata } from "@/lib/useMarketMetadata";
 import { useIndexPrice } from "@/lib/useIndexPrice";
 import { useSpotFeeQuote } from "@/lib/useSpotFeeQuote";
+import { useSpotBuyQuote } from "@/lib/useSpotBuyQuote";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 export type Side = "buy" | "sell";
@@ -111,6 +112,7 @@ function TradeTicket({
   const leverageInputRef = useRef<HTMLInputElement>(null);
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const [orderType, setOrderType] = useState<OrderType>("limit");
+  const isSpotMarketBuy = isSpotBuy && orderType === "market";
   const [marginMode, setMarginMode] = useState<MarginMode>("isolated");
   const [leverage, setLeverage] = useState(10);
   const [reduceOnly, setReduceOnly] = useState(false);
@@ -123,7 +125,7 @@ function TradeTicket({
   // needs enough for the price cap, not only the last trade.
   const holdRate = Math.max(feeRate, mode === "spot" ? spotFees.rates?.maker ?? 0 : Number(marketMetadata?.makerFeePct ?? 0) / 100);
   const capFactor = orderType === "market" && side === "buy" ? 1 + Number(slippageBps) / 10000 : 1;
-  const maxSpendable = isSpotBuy ? (spotFees.rates ? BALANCE / ((1 + holdRate) * capFactor) : 0)
+  const maxSpendable = isSpotBuy ? (isSpotMarketBuy ? BALANCE : spotFees.rates ? BALANCE / (1 + holdRate) : 0)
     : mode === "futures" && !reduceOnly ? BALANCE / ((1 + holdRate * leverage) * capFactor)
     : BALANCE;
   const [marketConfirmOpen, setMarketConfirmOpen] = useState(false);
@@ -131,10 +133,11 @@ function TradeTicket({
   const [isCustomLeverageOpen, setIsCustomLeverageOpen] = useState(false);
   const [sizePct, setSizePct] = useState(25);
   const [sizeIsManual, setSizeIsManual] = useState(false);
+  const sizeDecimals = isSpotMarketBuy ? 6 : isSpotSell ? 8 : 2;
   const [sizeInput, setSizeInput] = useState((maxSpendable * 0.25).toFixed(2));
   useEffect(() => {
-    if (!sizeIsManual) setSizeInput((maxSpendable * (sizePct / 100)).toFixed(isSpotSell ? 8 : 2));
-  }, [maxSpendable, isSpotSell, sizePct, sizeIsManual]);
+    if (!sizeIsManual) setSizeInput((maxSpendable * (sizePct / 100)).toFixed(sizeDecimals));
+  }, [maxSpendable, sizeDecimals, sizePct, sizeIsManual]);
   useEffect(() => {
     if (!sizeIsManual) return;
     const amount = Number(sizeInput);
@@ -262,7 +265,16 @@ function TradeTicket({
   // Limits work without a live quote. Market orders must use a live
   // exchange quote, never a fallback index estimate.
   const limitEntry = Number(limitPrice);
-  const requestedPrice = orderType === "limit" ? limitEntry : price;
+  // A Spot market-buy input is a quote-currency spend ceiling including fees.
+  // Preserve all six wallet digits at 100%, rather than rounding to cents.
+  const availableRaw = Math.round(BALANCE * 1e6);
+  const budgetRaw = sizeIsManual ? Math.floor(spendAmount * 1e6) : Math.floor(availableRaw * sizePct / 100);
+  const spotBuy = useSpotBuyQuote(
+    isSpotMarketBuy && spotFees.rates && walletState.connected ? walletState.userId : undefined,
+    backendMarket?.symbol ?? "", (Math.max(0, budgetRaw) / 1e6).toFixed(6), slippageBps,
+  );
+  const spotOrderQuote = isSpotMarketBuy ? spotBuy.quote : undefined;
+  const requestedPrice = isSpotMarketBuy ? Number(spotOrderQuote?.bestAsk ?? 0) : orderType === "limit" ? limitEntry : price;
   const sizingPrice = isPositivePrice(requestedPrice) ? requestedPrice : 0;
   const sizeUsd = isSpotSell ? spendAmount * sizingPrice : spendAmount;
   const lotSize = Number(marketMetadata?.lotSize ?? 0);
@@ -271,9 +283,10 @@ function TradeTicket({
   const quantityDecimals = incrementDecimals(quantityStep);
   const rawPositionSize = isSpotSell ? spendAmount : sizingPrice > 0 ? sizeUsd * effLeverage / sizingPrice : 0;
   const units = quantityStep > 0 ? rawPositionSize / quantityStep : 0;
-  const positionSize = Number((Math.floor(units + Number.EPSILON * units) * quantityStep).toFixed(quantityDecimals));
+  const positionSize = isSpotMarketBuy ? Number(spotOrderQuote?.qty ?? 0)
+    : Number((Math.floor(units + Number.EPSILON * units) * quantityStep).toFixed(quantityDecimals));
   // Quote, fee, margin and submission share the exact lot-rounded quantity.
-  const orderValue = positionSize * sizingPrice;
+  const orderValue = isSpotMarketBuy ? Number(spotOrderQuote?.orderValue ?? 0) : positionSize * sizingPrice;
   const margin = orderValue / effLeverage;
   // Liquidation price matches the backend's MarginRatio < MMR trigger:
   //   (margin + PnL) / notional < MMR
@@ -289,7 +302,7 @@ function TradeTicket({
   const hasLivePrice = isPositivePrice(price);
   const hasFreshIndex = indexPrice?.base === baseAsset && indexPrice.fresh && isPositivePrice(indexPrice.lastPrice);
   // Limit previews must never fall back to a market quote when the limit is blank.
-  const entryReference = orderType === "limit"
+  const entryReference = isSpotMarketBuy ? sizingPrice : orderType === "limit"
     ? (isPositivePrice(limitEntry) ? limitEntry : 0)
     : hasLivePrice ? price : hasFreshIndex ? indexPrice.lastPrice : 0;
   const hasMarginRate = marketMetadata?.maintenanceMarginRatePct != null && Number.isFinite(mmr) && mmr >= 0 && mmr < 1;
@@ -309,9 +322,9 @@ function TradeTicket({
   const hasLiquidationRisk = effLeverage > 1 || side === "sell";
   // Spot limits can execute immediately or rest, so preview the larger
   // applicable fee. Market and Futures retain their existing rates.
-  const fee = orderValue * (isSpot && orderType === "limit" ? holdRate : feeRate);
-  const feeDisplay = isSpot && !spotFees.rates ? "Unavailable" : `$${fee.toFixed(4)}`;
-  const orderValueLabel = orderValue > 0 && orderValue < 1
+  const fee = isSpotMarketBuy ? Number(spotOrderQuote?.fee ?? 0) : orderValue * (isSpot && orderType === "limit" ? holdRate : feeRate);
+  const feeDisplay = isSpot && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote)) ? "Unavailable" : `$${fee.toFixed(4)}`;
+  const orderValueLabel = isSpotMarketBuy && !spotOrderQuote ? "Unavailable" : orderValue > 0 && orderValue < 1
     ? `$${orderValue.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
     : `$${orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   const direction = side === "buy" ? 1 : -1;
@@ -466,6 +479,10 @@ function TradeTicket({
     // call sites. The ternary form (matching the equivalent cast already
     // used elsewhere in this file) keeps the literal type.
     const engineOrderType: "LIMIT" | "MARKET" = orderType === "market" ? "MARKET" : "LIMIT";
+    if (isSpotMarketBuy && !spotBuy.isFresh()) {
+      toast.error(spotBuy.error ?? "The Spot buy quote is unavailable. Review the latest quote and try again.");
+      return;
+    }
     const minNotional = Number(marketMetadata.minNotional);
     const isMultiple = (value: number, increment: number) =>
       increment > 0 && Math.abs(value / increment - Math.round(value / increment)) < 1e-7;
@@ -482,11 +499,11 @@ function TradeTicket({
       return;
     }
     const allowsDustSpotSell = isSpot && side === "sell";
-    if (!Number.isFinite(positionSize) || positionSize <= 0 || positionSize > Number(marketMetadata.maxQuantity) || (!allowsDustSpotSell && !isMultiple(positionSize, lotSize))) {
+    if (!Number.isFinite(positionSize) || positionSize <= 0 || positionSize > Number(marketMetadata.maxQuantity) || (!isSpotMarketBuy && !allowsDustSpotSell && !isMultiple(positionSize, lotSize))) {
       toast.error("Invalid size", { description: `Size must be a multiple of ${marketMetadata.lotSize}.` });
       return;
     }
-    if (!allowsDustSpotSell && orderValue < minNotional) {
+    if (!isSpotMarketBuy && !allowsDustSpotSell && orderValue < minNotional) {
       toast.error("Order below minimum", { description: `Minimum notional is ${marketMetadata.minNotional}.` });
       return;
     }
@@ -534,7 +551,8 @@ function TradeTicket({
         side: side === "buy" ? "BUY" : "SELL",
         type: engineOrderType,
         price: orderType === "market" ? undefined : requestedPrice.toFixed(tickDecimals),
-        qty: positionSize.toFixed(quantityDecimals), account: "",
+        qty: spotOrderQuote?.qty ?? positionSize.toFixed(quantityDecimals), account: "",
+        ...(spotOrderQuote ? { spotMaxPrice: spotOrderQuote.maxPrice, spotMaxSpend: spotOrderQuote.maxSpend } : {}),
         ...(isMarketExecution && Number(slippageBps) >= 0 ? { slippageBps: Math.round(Number(slippageBps)) } : {}),
         ...futuresParams,
       };
@@ -585,7 +603,15 @@ function TradeTicket({
         });
       }
     } catch (err) {
-      toast.error("Order failed", { description: err instanceof Error ? err.message : String(err) });
+      const funds = err instanceof ApiError && err.code === "order_rejected"
+        ? /^risk: insufficient (\S+): available=([0-9.]+) required=([0-9.]+)$/.exec(err.message) : null;
+      if (isSpot && funds) {
+        toast.error(`Not enough available ${funds[1]}`, {
+          description: `Available: ${funds[2]}. Required for this order: ${funds[3]}.`,
+        });
+      } else {
+        toast.error("Order failed", { description: err instanceof Error ? err.message : String(err) });
+      }
     }
   };
 
@@ -605,7 +631,7 @@ function TradeTicket({
     const next = clamp(value, 0.004, 100);
     setSizeIsManual(false);
     setSizePct(next);
-    setSizeInput((maxSpendable * (next / 100)).toFixed(isSpotSell ? 8 : 2));
+    setSizeInput((maxSpendable * (next / 100)).toFixed(sizeDecimals));
   };
   const handleLeverageInputChange = (value: string) => {
     if (!isIsolatedMargin) return;
@@ -893,9 +919,9 @@ function TradeTicket({
 
         <div>
           <div className="flex justify-between text-xs text-muted-foreground mb-1">
-            <span>Size</span>
+            <span>{isSpotMarketBuy ? "Max spend" : "Size"}</span>
             <span className="font-mono">
-              {isOptions ? `${contracts.toFixed(2)} contracts` : `${positionSize.toFixed(quantityDecimals)} ${baseAsset}`}
+              {isOptions ? `${contracts.toFixed(2)} contracts` : `${spotOrderQuote?.qty ?? positionSize.toFixed(quantityDecimals)} ${baseAsset}`}
             </span>
           </div>
           <div className="flex gap-1 mb-1">
@@ -1066,7 +1092,8 @@ function TradeTicket({
           </div>
         )}
 
-        <Button onClick={() => void handleSubmit()} disabled={isSpot && walletState.connected && !spotFees.rates}
+        {isSpotMarketBuy && spotBuy.error && <div className="text-xs text-muted-foreground" role="status">{spotBuy.error}</div>}
+        <Button onClick={() => void handleSubmit()} disabled={isSpot && walletState.connected && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote))}
           className={cn(
             "w-full h-8 rounded-lg font-bold text-sm mt-auto",
             side === "buy"

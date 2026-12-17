@@ -55,6 +55,16 @@ export function getSpotFeeQuote(signal?: AbortSignal) {
   return tradeReq<SpotFeeQuote>("/trade/spot-fees", { signal, cache: "no-store" });
 }
 
+export type SpotBuyQuote = {
+  accountId: string; bestAsk: string; maxPrice: string; maxSpend: string; qty: string;
+  orderValue: string; fee: string; reserved: string;
+};
+
+export function getSpotBuyQuote(symbol: string, maxSpend: string, slippageBps: string, signal?: AbortSignal) {
+  const q = new URLSearchParams({ symbol, maxSpend, slippageBps });
+  return tradeReq<SpotBuyQuote>(`/trade/spot-buy-quote?${q}`, { signal, cache: "no-store" });
+}
+
 export type DepthLevel = { price: string; size: string; total: string };
 export type DepthResponse = { symbol: string; market: string; bids: DepthLevel[]; asks: DepthLevel[] };
 
@@ -287,6 +297,9 @@ export type SubmitOrderParams = {
   // an equivalent slippage-bounded IOC limit. Omit for uncapped (legacy)
   // market-order behaviour.
   slippageBps?: number;
+  // Hard caps from the Spot market-buy quote, carried unchanged on retry.
+  spotMaxPrice?: string;
+  spotMaxSpend?: string;
   // Futures-only.
   leverage?: number;
   marginMode?: "ISOLATED" | "CROSS";
