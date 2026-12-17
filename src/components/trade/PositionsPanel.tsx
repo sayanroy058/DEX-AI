@@ -13,6 +13,7 @@ import { wsClient, WSEvent } from "@/lib/wsClient";
 import { getMyBots, Bot as BotDTO } from "@/lib/botsApi";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
+import { isolatedLiquidationPrice } from "@/lib/positionLiquidation";
 
 type FundingEntry = {
   time: string;
@@ -414,17 +415,8 @@ export function PositionsPanel({
       const direction = side === "long" ? 1 : -1;
       const pnl = (mark - entry) * size * direction;
       const pnlPct = margin !== 0 ? (pnl / margin) * 100 : 0;
-      // Liquidation price derived from the backend's MarginRatio < MMR rule:
-      //   long:  liq = entry * (1 - 1/lev) / (1 - MMR)
-      //   short: liq = entry * (1 + 1/lev) / (1 - MMR)
-      // MMR comes from the real ticker (symbol_configs) when available;
-      // 0.005 (0.5%, the standard crypto perp rate) is a last-resort
-      // fallback only, not the primary source anymore.
-      const mmr = (ticker?.maintenanceMarginRatePct ?? 0.5) / 100;
-      const liq = side === "long"
-        ? (entry * (1 - 1 / leverage)) / (1 - mmr)
-        : (entry * (1 + 1 / leverage)) / (1 + mmr);
-      return { symbol: p.symbol, side, size, entry, leverage, margin, mark, pnl, pnlPct, liq, direction };
+      const liq = isolatedLiquidationPrice(p.marginMode, side, entry, margin, size, ticker?.maintenanceMarginRatePct);
+      return { symbol: p.symbol, side, size, entry, leverage, margin, marginMode: p.marginMode, mark, pnl, pnlPct, liq, direction };
     });
   }, [futuresPositions, markets, futuresTickers]);
 
@@ -505,7 +497,10 @@ export function PositionsPanel({
                   <td className="text-right">{p.size}</td>
                   <td className="text-right">{formatPrice(p.entry)}</td>
                   <td className="text-right">{formatPrice(p.mark)}</td>
-                  <td className="text-right text-warning">{formatPrice(p.liq)}</td>
+                  <td className="text-right text-warning"
+                    title={p.marginMode === "CROSS" ? "Cross liquidation depends on your shared wallet and other positions." : undefined}>
+                    {p.marginMode === "CROSS" ? "Shared" : p.liq === null ? "—" : formatPrice(p.liq)}
+                  </td>
                   <td className="text-right">${p.margin.toFixed(2)}</td>
                   <td className={cn("text-right font-bold", p.pnl >= 0 ? "text-buy" : "text-sell")}>
                     {p.pnl >= 0 ? "+" : ""}${p.pnl.toFixed(2)}

@@ -357,6 +357,7 @@ export type FuturesPositionDTO = {
   markPrice: string;
   margin: string;
   leverage: number;
+  marginMode?: "ISOLATED" | "CROSS";
   unrealizedPnl: string;
 };
 
