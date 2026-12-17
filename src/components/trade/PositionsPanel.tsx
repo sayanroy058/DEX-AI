@@ -5,9 +5,11 @@ import { formatPrice } from "@/lib/mockData";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Bot, Sparkles, X, Pencil, Check } from "lucide-react";
-import { getPositions, getOrderHistory, getFills, getFundingHistory, getPnlHistory, FuturesPositionDTO, OptionsPositionDTO, OrderHistoryDTO, FillDTO, RealizedPnlDTO } from "@/lib/apiClient";
+import { getPositions, getOrderHistory, getFills, getPnlHistory, FuturesPositionDTO, OptionsPositionDTO, OrderHistoryDTO, FillDTO, RealizedPnlDTO } from "@/lib/apiClient";
 import { frontendSymbolFor } from "@/lib/backendMarkets";
 import { useFuturesTickers } from "@/lib/useFuturesTickers";
+import { useFundingHistory } from "@/lib/useFundingHistory";
+import { useWallet } from "@/lib/useWallet";
 import { useOrders, type OpenOrder } from "@/lib/useOrders";
 import { canEditOrder, remainingQuantity } from "@/lib/orderEdit";
 import { wsClient, WSEvent } from "@/lib/wsClient";
@@ -15,17 +17,6 @@ import { getMyBots, Bot as BotDTO } from "@/lib/botsApi";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { isolatedLiquidationPrice } from "@/lib/positionLiquidation";
-
-type FundingEntry = {
-  time: string;
-  symbol: string;
-  rate: string;
-  payment: number;
-  // Set for rows loaded from the persisted REST history, used to avoid
-  // double-counting a WS event for the same payment right after a fetch.
-  key?: string;
-};
-
 
 // Strategy keys are raw identifiers from the bots service (e.g.
 // "futures_dca", not "Futures DCA") — mirrors strategy.Templates() in
@@ -89,7 +80,9 @@ export function PositionsPanel({
 }) {
   const [futuresPositions, setFuturesPositions] = useState<FuturesPositionDTO[]>([]);
   const [optionsPositions, setOptionsPositions] = useState<OptionsPositionDTO[]>([]);
-  const [fundingHistory, setFundingHistory] = useState<FundingEntry[]>([]);
+  const { connected, userId } = useWallet();
+  const fundingAccount = connected && userId === account ? account : "";
+  const fundingHistory = useFundingHistory(fundingAccount);
   const [orderHistory, setOrderHistory] = useState<OrderHistoryDTO[]>([]);
   const [fills, setFills] = useState<FillDTO[]>([]);
   const [realizedPnl, setRealizedPnl] = useState<RealizedPnlDTO[]>([]);
@@ -123,43 +116,6 @@ export function PositionsPanel({
       })
       .catch(() => {});
   }, [account]);
-
-  // Persisted funding history (survives refresh/reconnect/another device) —
-  // previously this tab was WS-only and its state was wiped on every
-  // refresh even though funding payments were already durably stored.
-  useEffect(() => {
-    if (!account) return;
-    getFundingHistory({ limit: 50 })
-      .then((res) => {
-        const rows: FundingEntry[] = (res.payments ?? []).map((p) => ({
-          key: `${p.symbol}:${p.createdAt}`,
-          time: new Date(p.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          symbol: p.symbol,
-          rate: (parseFloat(p.rate) * 100).toFixed(4) + "%",
-          payment: parseFloat(p.amount),
-        }));
-        setFundingHistory(rows);
-      })
-      .catch(() => {});
-  }, [account]);
-
-  useEffect(() => {
-    const unsub = wsClient.subscribe((evt: WSEvent) => {
-      if (evt.type !== "FUNDING" || !evt.funding) return;
-      const entry: FundingEntry = {
-        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        symbol: evt.funding.symbol,
-        rate: (parseFloat(evt.funding.rate) * 100).toFixed(4) + "%",
-        payment: parseFloat(evt.funding.payment),
-      };
-      // Live delta: prepend unconditionally. A duplicate against the most
-      // recent REST-loaded row (same symbol/payment landing within the same
-      // fetch-then-WS race) is a display-only edge case, not a correctness
-      // issue — the persisted history from the next refresh is authoritative.
-      setFundingHistory((prev) => [entry, ...prev].slice(0, 50));
-    });
-    return unsub;
-  }, []);
 
   const handleCancel = async (symbol: string, market: string, orderId: string) => {
     try {
@@ -819,9 +775,11 @@ export function PositionsPanel({
           )}
         </TabsContent>
         <TabsContent value="funding" className="flex-1 overflow-auto m-0">
-          {fundingHistory.length === 0 ? (
+          {!fundingHistory || fundingHistory.length === 0 ? (
             <div className="flex-1 flex items-center justify-center p-6 text-xs text-muted-foreground">
-              No funding payments yet. Funding settles every 8 hours.
+              {!fundingAccount ? "Connect your wallet to view funding payments."
+                : !fundingHistory ? "Funding history is not available yet."
+                  : "No funding payments yet. Funding settles every 8 hours."}
             </div>
           ) : (
             <table className="w-full text-[11px] font-mono">
@@ -834,16 +792,19 @@ export function PositionsPanel({
                 </tr>
               </thead>
               <tbody>
-                {fundingHistory.map((f, i) => (
-                  <tr key={i} className="border-b border-border/30 hover:bg-muted/20">
-                    <td className="px-3 py-2">{f.time}</td>
-                    <td className="font-sans font-semibold">{f.symbol}</td>
-                    <td className={cn("text-right", parseFloat(f.rate) >= 0 ? "text-buy" : "text-sell")}>{f.rate}</td>
-                    <td className={cn("text-right pr-3 font-bold", f.payment >= 0 ? "text-buy" : "text-sell")}>
-                      {f.payment >= 0 ? "+" : ""}${f.payment.toFixed(4)}
-                    </td>
-                  </tr>
-                ))}
+                {fundingHistory.map((f, i) => {
+                  const payment = Number(f.amount);
+                  return (
+                    <tr key={f.symbol + ":" + f.createdAt + ":" + i} className="border-b border-border/30">
+                      <td className="px-3 py-2">{new Date(f.createdAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}</td>
+                      <td className="font-sans font-semibold">{f.symbol}</td>
+                      <td className="text-right">{(Number(f.rate) * 100).toFixed(4)}%</td>
+                      <td className={cn("text-right pr-3 font-bold", payment >= 0 ? "text-buy" : "text-sell")}>
+                        {payment >= 0 ? "+" : "-"}${Math.abs(payment).toFixed(4)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

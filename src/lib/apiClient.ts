@@ -439,14 +439,18 @@ export function getFills(filters: HistoryFilters = {}) {
 }
 
 export type FundingPaymentDTO = { symbol: string; rate: string; amount: string; createdAt: string };
-export type FundingHistoryResponse = { payments: FundingPaymentDTO[]; nextCursor?: string };
-export function getFundingHistory(filters: HistoryFilters = {}) {
+export type FundingHistoryResponse = {
+  payments: FundingPaymentDTO[];
+  nextCursor?: string;
+  accountId?: string; // Present on owner-bound responses; older servers are cookie scoped.
+};
+export function getFundingHistory(filters: HistoryFilters = {}, opts?: Pick<RequestInit, "signal">) {
   const { limit = 50, before, after, symbol } = filters;
   const params = new URLSearchParams({ limit: String(limit) });
   if (before) params.set("before", before);
   if (after) params.set("after", after);
   if (symbol) params.set("symbol", symbol);
-  return tradeReq<FundingHistoryResponse>(`/trade/funding-history?${params}`);
+  return tradeReq<FundingHistoryResponse>(`/trade/funding-history?${params}`, { cache: "no-store", ...opts });
 }
 
 export type RealizedPnlDTO = {
