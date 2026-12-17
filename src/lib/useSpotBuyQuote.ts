@@ -1,7 +1,18 @@
 import { useEffect, useState } from "react";
-import { getSpotBuyQuote, type SpotBuyQuote } from "./apiClient";
+import { ApiError, getSpotBuyQuote, type SpotBuyQuote } from "./apiClient";
 
 const quoteMaxAge = 8000;
+const noExecutableBudgetQuote = "No executable Spot liquidity within your budget and exchange minimum.";
+
+function isUnfillableBudgetPreview(err: unknown) {
+  if (!(err instanceof ApiError) || err.status !== 400 || err.code) return false;
+  // The gateway wraps the engine's plain preview rejection as { error }.
+  try {
+    return JSON.parse(err.message)?.error === noExecutableBudgetQuote;
+  } catch {
+    return err.message.trim() === noExecutableBudgetQuote;
+  }
+}
 const decimal = /^\d+(?:\.\d+)?$/;
 
 export function useSpotBuyQuote(account: string | undefined, symbol: string, maxSpend: string, feeVersion: string | undefined, legacySlippageBps?: string) {
@@ -35,10 +46,13 @@ export function useSpotBuyQuote(account: string | undefined, symbol: string, max
         }
         setState({ key, quote, quotedAt: Date.now() });
       } catch (err) {
-        if (!controller.signal.aborted) setState({
-          key, quotedAt: Date.now(), error: err instanceof Error && err.name !== "AbortError"
-            ? err.message : "Spot buy quote unavailable. Please try again.",
-        });
+        if (!controller.signal.aborted) {
+          const emptyBudgetPreview = legacySlippageBps === undefined && isUnfillableBudgetPreview(err);
+          setState({
+            key, quotedAt: Date.now(), error: emptyBudgetPreview ? undefined
+              : err instanceof Error && err.name !== "AbortError" ? err.message : "Spot buy quote unavailable. Please try again.",
+          });
+        }
       } finally {
         clearTimeout(timeout);
         controller.signal.removeEventListener("abort", cleanup);

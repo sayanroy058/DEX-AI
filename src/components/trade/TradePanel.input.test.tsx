@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ApiError } from "@/lib/apiClient";
 import { TradePanel } from "./TradePanel";
 import type { useOrders } from "@/lib/useOrders";
 
@@ -128,6 +129,35 @@ describe("trade order inputs", () => {
     expect(placeAttached.mock.calls[0][0]).toMatchObject({ qty: "0.993", spotMaxPrice: "100.5", spotMaxSpend: "250.000000", slippageBps: 50 });
     expect(placeAttached.mock.calls[0][0]).not.toHaveProperty("spotQuoteBudget");
     expect(placeAttached.mock.calls[0][1]).toMatchObject({ side: "SELL", type: "LIMIT", price: "110" });
+  });
+
+  it("shows zero estimates without a liquidity warning for an unfillable Spot budget", async () => {
+    const reason = "No executable Spot liquidity within your budget and exchange minimum.";
+    feeFixture.available = 0.000111;
+    getSpotBuyQuote.mockRejectedValue(new ApiError(400, JSON.stringify({ error: reason })));
+    const place = vi.fn();
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{ place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    fireEvent.click(screen.getByRole("button", { name: "100%" }));
+    await waitFor(() => expect(getSpotBuyQuote).toHaveBeenCalledWith("BI2X-BI2XUSD", "0.000111", "budget", expect.any(AbortSignal)));
+    expect(screen.getByText("Est. order value").parentElement?.textContent).toBe("Est. order value$0.00");
+    expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.00");
+    expect(screen.queryByText(/No executable Spot liquidity/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeDisabled();
+    expect(place).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [0, "Network unavailable"],
+    [401, "Session expired"],
+    [400, "Invalid Spot market settings"],
+    [503, "No executable Spot liquidity within your budget and exchange minimum."],
+  ])("keeps real Spot preview failure %s visible and Buy disabled", async (status, message) => {
+    getSpotBuyQuote.mockRejectedValue(new ApiError(status, JSON.stringify({ error: message })));
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    expect(await screen.findByText(JSON.stringify({ error: message }))).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeDisabled();
   });
 
   it("renders real zero fees but blocks a quote for another account", async () => {

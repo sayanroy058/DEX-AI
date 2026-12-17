@@ -337,8 +337,11 @@ function TradeTicket({
   // Spot limits can execute immediately or rest, so preview the larger
   // applicable fee. Market and Futures retain their existing rates.
   const fee = isSpotMarketBuy ? Number(spotOrderQuote?.fee ?? 0) : orderValue * (isSpot && orderType === "limit" ? holdRate : feeRate);
-  const feeDisplay = isSpot && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote)) ? "Unavailable" : `$${fee.toFixed(4)}`;
-  const orderValueLabel = isSpotMarketBuy && !spotOrderQuote ? "Unavailable" : orderValue > 0 && orderValue < 1
+  const emptyBudgetPreview = isSpotBudgetBuy && !spotOrderQuote;
+  const feeDisplay = emptyBudgetPreview ? "$0.00"
+    : isSpot && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote)) ? "Unavailable" : `$${fee.toFixed(4)}`;
+  const orderValueLabel = emptyBudgetPreview ? "$0.00"
+    : isSpotMarketBuy && !spotOrderQuote ? "Unavailable" : orderValue > 0 && orderValue < 1
     ? `$${orderValue.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
     : `$${orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
   const direction = side === "buy" ? 1 : -1;
