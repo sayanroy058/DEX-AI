@@ -8,10 +8,9 @@
 // NOTE: the bundle file name is version-pinned to the library in
 // public/charting_library — update it when the library is upgraded (a stale
 // name is harmless: the fetch just 404s and the chart loads as before).
-const FILES = [
-  "/charting_library/charting_library.standalone.js",
-  "/charting_library/bundles/library.fa1ab3d742bd1422fd0b.js",
-];
+import { CHART_CORE_BUNDLE_URL, CHART_STANDALONE_URL } from "./chartAssetPaths";
+
+const FILES = [CHART_STANDALONE_URL, CHART_CORE_BUNDLE_URL];
 
 let started = false;
 

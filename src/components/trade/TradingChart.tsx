@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { INITIAL_MARKETS } from "@/lib/mockData";
+import { CHART_LIBRARY_ROOT, CHART_STANDALONE_URL } from "@/lib/chartAssetPaths";
 import { createBinanceDatafeed } from "@/lib/binanceDatafeed";
 import { createBI2XDatafeed } from "@/lib/bi2xDatafeed";
 import { readTheme, type ThemeMode } from "@/lib/theme";
@@ -115,7 +116,7 @@ function loadAdvancedChartingLibrary(): Promise<void> {
   if (loadedVariant === "embed") discardLoadedVariant();
   advancedLibScriptPromise = new Promise((resolve, reject) => {
     const script = document.createElement("script");
-    script.src = "/charting_library/charting_library.standalone.js";
+    script.src = CHART_STANDALONE_URL;
     script.async = true;
     script.onload = () => {
       loadedVariant = "advanced";
@@ -297,7 +298,7 @@ function ChartPane({ symbol, timeframe }: { symbol: string; timeframe: string })
           auto_save_delay: 1,
           symbol: isBi2x ? "BI2X" : base,
           datafeed: isBi2x ? createBI2XDatafeed() : createBinanceDatafeed(),
-          library_path: "/charting_library/",
+          library_path: CHART_LIBRARY_ROOT,
           studies_overrides: {},
         });
         widgetThemeRef.current = initialTheme;
