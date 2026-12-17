@@ -39,7 +39,17 @@ function sanitizeDecimal(value: string): string {
   return dot === -1 ? stripped : stripped.slice(0, dot + 1) + stripped.slice(dot + 1).replace(/\./g, "");
 }
 
-export function TradePanel({
+// Key the form by instrument, not by its live quote. A previous symbol's
+// limit, size, protection and confirmation must not carry over.
+export function TradePanel(props: React.ComponentProps<typeof TradeTicket>) {
+  return <TradeTicket key={props.symbol + ":" + (props.mode ?? "")} {...props} />;
+}
+
+const incrementDecimals = (step: number) => step > 0
+  ? (step.toFixed(8).replace(/0+$/, "").split(".")[1]?.length ?? 0)
+  : 8;
+
+function TradeTicket({
   symbol,
   price,
   selectedOption,
@@ -97,13 +107,6 @@ export function TradePanel({
   // that same 0.001 (0.1%) until the chain has loaded once, so there's no
   // flash of a $0 fee before the first fetch resolves.
   const [optionsTakerFeePct, setOptionsTakerFeePct] = useState(0.1);
-  // A spot buy's fee-inclusive engine reservation (orderValue * (1 +
-  // feeRate); see submit.go) means the max quote spendable at 100% is
-  // BALANCE / (1 + feeRate), not BALANCE itself. Computed here, ahead of
-  // sizeInput's own state, so the displayed size box and the actual order
-  // math (sizeUsd below) never disagree.
-  const feeRate = isOptions ? optionsTakerFeePct / 100 : Number(marketMetadata?.takerFeePct ?? 0) / 100;
-  const maxSpendable = isSpotBuy ? BALANCE / (1 + feeRate) : BALANCE;
   const leverageInputRef = useRef<HTMLInputElement>(null);
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const [orderType, setOrderType] = useState<OrderType>("limit");
@@ -112,6 +115,14 @@ export function TradePanel({
   const [reduceOnly, setReduceOnly] = useState(false);
   // Fixed default cap sent with market orders; no longer user-editable.
   const slippageBps = "50";
+  const feeRate = isOptions ? optionsTakerFeePct / 100 : Number(marketMetadata?.takerFeePct ?? 0) / 100;
+  // Reserve the larger of maker/taker fees. A market buy additionally
+  // needs enough for the price cap, not only the last trade.
+  const holdRate = Math.max(feeRate, Number(marketMetadata?.makerFeePct ?? 0) / 100);
+  const capFactor = orderType === "market" && side === "buy" ? 1 + Number(slippageBps) / 10000 : 1;
+  const maxSpendable = isSpotBuy ? BALANCE / ((1 + holdRate) * capFactor)
+    : mode === "futures" && !reduceOnly ? BALANCE / ((1 + holdRate * leverage) * capFactor)
+    : BALANCE;
   const [marketConfirmOpen, setMarketConfirmOpen] = useState(false);
   const [leverageInput, setLeverageInput] = useState("10");
   const [isCustomLeverageOpen, setIsCustomLeverageOpen] = useState(false);
@@ -127,7 +138,9 @@ export function TradePanel({
     setSizePct(maxSpendable > 0 && Number.isFinite(amount) ? clamp(amount / maxSpendable * 100, 0, 100) : 0);
   }, [sizeInput, maxSpendable, sizeIsManual]);
   useEffect(() => { setSizeIsManual(false); }, [symbol, mode, side]);
-  const [limitPrice, setLimitPrice] = useState(price.toFixed(2));
+  const tickSize = Number(marketMetadata?.tickSize ?? 0);
+  const tickDecimals = incrementDecimals(tickSize);
+  const [limitPrice, setLimitPrice] = useState(price > 0 ? price.toFixed(tickDecimals) : "");
   // useState(price...) above only reads `price` on first render. `price` is
   // 0 (or a mock value) until the real live-price hook resolves — usually
   // a few hundred ms after mount — so without this effect, limitPrice stays
@@ -151,14 +164,8 @@ export function TradePanel({
   const editedPriceRef = useRef(false);
   useEffect(() => {
     if (editedPriceRef.current) return;
-    if (price > 0) setLimitPrice(price.toFixed(2));
-  }, [price]);
-  // Switching symbols means the old edited price is for a different
-  // instrument entirely — resume auto-following the new symbol's live
-  // price instead of carrying over a stale manual edit.
-  useEffect(() => {
-    editedPriceRef.current = false;
-  }, [symbol]);
+    setLimitPrice(price > 0 ? price.toFixed(tickDecimals) : "");
+  }, [price, tickDecimals]);
   // TP/SL is an optional attachment on any order (Market or Limit), not a
   // separate order type — the user checks Take Profit and/or Stop Loss and
   // enters a price for whichever is enabled. R:R only means anything once
@@ -249,19 +256,22 @@ export function TradePanel({
   const spendAmount = sizeIsManual
     ? (Number.isFinite(parsedSize) ? clamp(parsedSize, 0, maxSpendable) : 0)
     : maxSpendable * (sizePct / 100);
-  const sizeUsd = isSpotSell ? spendAmount * price : spendAmount;
-  const orderValue = sizeUsd * effLeverage;
+  // Limits work without a live quote. Market orders must use a live
+  // exchange quote, never a fallback index estimate.
+  const limitEntry = Number(limitPrice);
+  const requestedPrice = orderType === "limit" ? limitEntry : price;
+  const sizingPrice = isPositivePrice(requestedPrice) ? requestedPrice : 0;
+  const sizeUsd = isSpotSell ? spendAmount * sizingPrice : spendAmount;
   const lotSize = Number(marketMetadata?.lotSize ?? 0);
-  const tickSize = Number(marketMetadata?.tickSize ?? 0);
-  const lotDecimals = lotSize > 0 ? Math.max(0, Math.ceil(-Math.log10(lotSize))) : 8;
-  const quantityDecimals = isSpotSell ? Math.max(8, lotDecimals) : lotDecimals;
-  const rawPositionSize = isSpotSell ? spendAmount : (price > 0 ? orderValue / price : 0);
-  // Spot sells must be able to liquidate dust balances below the normal
-  // market lot size. Buys, futures, and MM orders retain lot rounding.
-  const positionSize = isSpotSell
-    ? Number(rawPositionSize.toFixed(8))
-    : lotSize > 0 ? Math.floor((rawPositionSize + Number.EPSILON) / lotSize) * lotSize : 0;
-  const margin = sizeUsd;
+  // A Spot sell can liquidate dust, down to one wallet unit.
+  const quantityStep = isSpotSell ? 0.000001 : lotSize;
+  const quantityDecimals = incrementDecimals(quantityStep);
+  const rawPositionSize = isSpotSell ? spendAmount : sizingPrice > 0 ? sizeUsd * effLeverage / sizingPrice : 0;
+  const units = quantityStep > 0 ? rawPositionSize / quantityStep : 0;
+  const positionSize = Number((Math.floor(units + Number.EPSILON * units) * quantityStep).toFixed(quantityDecimals));
+  // Quote, fee, margin and submission share the exact lot-rounded quantity.
+  const orderValue = positionSize * sizingPrice;
+  const margin = orderValue / effLeverage;
   // Liquidation price matches the backend's MarginRatio < MMR trigger:
   //   (margin + PnL) / notional < MMR
   // Solving for the mark price at which margin + unrealized PnL = MMR * notional:
@@ -273,7 +283,6 @@ export function TradePanel({
   // liquidation.Engine.checkIsolated: this formula is the exact algebraic
   // solve of the real trigger condition, not an approximation.
   const mmr = Number(marketMetadata?.maintenanceMarginRatePct ?? 0) / 100;
-  const limitEntry = Number(limitPrice);
   const hasLivePrice = isPositivePrice(price);
   const hasFreshIndex = indexPrice?.base === baseAsset && indexPrice.fresh && isPositivePrice(indexPrice.lastPrice);
   // Limit previews must never fall back to a market quote when the limit is blank.
@@ -451,16 +460,6 @@ export function TradePanel({
     // call sites. The ternary form (matching the equivalent cast already
     // used elsewhere in this file) keeps the literal type.
     const engineOrderType: "LIMIT" | "MARKET" = orderType === "market" ? "MARKET" : "LIMIT";
-    const rawRequestedPrice = orderType === "market" ? price : Number(limitPrice);
-    // JavaScript number arithmetic can produce values such as 78536.7702
-    // from a tick-aligned input/calculation. Normalize the submitted limit
-    // price to the exchange tick before validation and serialization.
-    const tickDecimals = tickSize > 0
-      ? Math.max(0, Math.ceil(-Math.log10(tickSize) - 1e-12))
-      : 8;
-    const requestedPrice = orderType === "limit" && tickSize > 0
-      ? Number((Math.round((rawRequestedPrice + Number.EPSILON) / tickSize) * tickSize).toFixed(tickDecimals))
-      : rawRequestedPrice;
     const minNotional = Number(marketMetadata.minNotional);
     const isMultiple = (value: number, increment: number) =>
       increment > 0 && Math.abs(value / increment - Math.round(value / increment)) < 1e-7;
@@ -472,7 +471,7 @@ export function TradePanel({
       toast.error("Invalid price", { description: `Enter a price up to ${marketMetadata.maxPrice}.` });
       return;
     }
-    if (orderType === "limit" && !isMultiple(requestedPrice, tickSize)) {
+    if (orderType === "limit" && (!isMultiple(requestedPrice, tickSize) || Number(requestedPrice.toFixed(tickDecimals)) !== requestedPrice)) {
       toast.error("Invalid price increment", { description: `Price must be a multiple of ${marketMetadata.tickSize}.` });
       return;
     }
@@ -481,7 +480,7 @@ export function TradePanel({
       toast.error("Invalid size", { description: `Size must be a multiple of ${marketMetadata.lotSize}.` });
       return;
     }
-    if (!allowsDustSpotSell && requestedPrice * positionSize < minNotional) {
+    if (!allowsDustSpotSell && orderValue < minNotional) {
       toast.error("Order below minimum", { description: `Minimum notional is ${marketMetadata.minNotional}.` });
       return;
     }
@@ -732,7 +731,7 @@ export function TradePanel({
             <div className="flex justify-between text-xs text-muted-foreground mb-1">
               <span>Price ({quoteAsset})</span>
               <button
-                onClick={() => { editedPriceRef.current = true; setLimitPrice(price.toFixed(2)); }}
+                onClick={() => { editedPriceRef.current = true; setLimitPrice(price > 0 ? price.toFixed(tickDecimals) : ""); }}
                 className="text-primary hover:underline font-medium"
               >
                 Mid
