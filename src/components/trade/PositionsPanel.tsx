@@ -69,23 +69,27 @@ export function resolveMarkPrice(
   return mockMarketPrice ?? 0;
 }
 
-export function PositionsPanel({
-  markets,
-  account,
-  orders,
-}: {
+type PositionsPanelProps = {
   markets: ReturnType<typeof useMarkets>;
   account: string;
   orders: ReturnType<typeof useOrders>;
-}) {
-  const [futuresPositions, setFuturesPositions] = useState<FuturesPositionDTO[]>([]);
+};
+
+export function PositionsPanel(props: PositionsPanelProps) {
+  return <AccountPositionsPanel key={props.account} {...props} />;
+}
+
+const RECENT_REALIZED_LIMIT = 50;
+
+function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps) {
+  const [futuresPositions, setFuturesPositions] = useState<FuturesPositionDTO[] | null>(null);
   const [optionsPositions, setOptionsPositions] = useState<OptionsPositionDTO[]>([]);
   const { connected, userId } = useWallet();
   const fundingAccount = connected && userId === account ? account : "";
   const fundingHistory = useFundingHistory(fundingAccount);
   const [orderHistory, setOrderHistory] = useState<OrderHistoryDTO[]>([]);
   const [fills, setFills] = useState<FillDTO[]>([]);
-  const [realizedPnl, setRealizedPnl] = useState<RealizedPnlDTO[]>([]);
+  const [realizedPnl, setRealizedPnl] = useState<RealizedPnlDTO[] | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
   // Inline "modify order" editor state: which order id is being edited, and
   // its draft price/qty. There is no backend amend endpoint, so committing
@@ -188,7 +192,7 @@ export function PositionsPanel({
       // Wallet is connected but the backend userId hasn't resolved yet
       // (see useAccount) - wait rather than fetching/displaying stale or
       // wrong-account positions.
-      setFuturesPositions([]);
+      setFuturesPositions(null);
       setOptionsPositions([]);
       return;
     }
@@ -202,7 +206,7 @@ export function PositionsPanel({
         })
         .catch(() => {
           if (!cancelled) {
-            setFuturesPositions([]);
+            setFuturesPositions(null);
             setOptionsPositions([]);
           }
         });
@@ -281,14 +285,14 @@ export function PositionsPanel({
     if (!account) {
       setOrderHistory([]);
       setFills([]);
-      setRealizedPnl([]);
+      setRealizedPnl(null);
       return;
     }
     let cancelled = false;
     const fetchHistory = () => {
       getOrderHistory().then(r => { if (!cancelled) setOrderHistory(r.orders ?? []); }).catch(() => { if (!cancelled) setOrderHistory([]); });
       getFills().then(r => { if (!cancelled) setFills(r.fills ?? []); }).catch(() => { if (!cancelled) setFills([]); });
-      getPnlHistory().then(r => { if (!cancelled) setRealizedPnl(r.entries ?? []); }).catch(() => { if (!cancelled) setRealizedPnl([]); });
+      getPnlHistory({ limit: RECENT_REALIZED_LIMIT }).then(r => { if (!cancelled) setRealizedPnl(r.entries ?? []); }).catch(() => { if (!cancelled) setRealizedPnl(null); });
     };
     fetchHistory();
     const interval = setInterval(fetchHistory, 5000);
@@ -360,7 +364,7 @@ export function PositionsPanel({
   }, [account]);
 
   const positions = useMemo(() => {
-    return futuresPositions.map(p => {
+    return (futuresPositions ?? []).map(p => {
       const size = parseFloat(p.size);
       const entry = parseFloat(p.entryPrice);
       const displaySymbol = frontendSymbolFor(p.symbol, "FUTURES");
@@ -378,14 +382,11 @@ export function PositionsPanel({
     });
   }, [futuresPositions, markets, futuresTickers]);
 
-  const unrealizedPnl = positions.reduce((s, p) => s + p.pnl, 0);
-  // Realized PnL is cumulative across every closed/liquidated futures
-  // position ever recorded for this account (getPnlHistory has no date
-  // filter here), so "Total PnL" below is lifetime-realized + currently
-  // open unrealized — matching what a user means by "PnL across all my
-  // trades", not just what's open right now.
-  const realizedPnlTotal = realizedPnl.reduce((s, p) => s + parseFloat(p.pnl), 0);
-  const totalPnl = unrealizedPnl + realizedPnlTotal;
+  const unrealizedPnl = futuresPositions ? positions.reduce((s, p) => s + p.pnl, 0) : undefined;
+  const recentRealizedPnl = realizedPnl?.reduce((sum, p) => sum + parseFloat(p.pnl), 0);
+  const combinedPnl = recentRealizedPnl === undefined || unrealizedPnl === undefined ? undefined : unrealizedPnl + recentRealizedPnl;
+  const formatPnl = (value: number | undefined) => value === undefined ? "—"
+    : (value >= 0 ? "+$" : "-$") + Math.abs(value).toFixed(2);
 
   return (
     <div className="glass rounded-b-xl rounded-t-none h-full flex flex-col overflow-hidden">
@@ -408,15 +409,15 @@ export function PositionsPanel({
               <TabsTrigger value="history" className="data-[state=active]:bg-primary/10 data-[state=active]:text-primary text-xs h-7">Order History</TabsTrigger>
             </TabsList>
           </div>
-          <div className="shrink-0 flex items-center gap-3 text-[11px] text-muted-foreground" title="Total = unrealized PnL on open positions + realized PnL from every closed/liquidated position">
+          <div className="shrink-0 flex items-center gap-3 text-[11px] text-muted-foreground" title="Combined PnL adds current unrealized PnL and up to 50 recent closes or liquidations. It is not a lifetime total.">
             <span>
-              Unrealized: <span className={cn("font-mono", unrealizedPnl >= 0 ? "text-buy" : "text-sell")}>
-                {unrealizedPnl >= 0 ? "+" : ""}${unrealizedPnl.toFixed(2)}
+              Unrealized: <span className={cn("font-mono", unrealizedPnl === undefined ? undefined : unrealizedPnl >= 0 ? "text-buy" : "text-sell")}>
+                {formatPnl(unrealizedPnl)}
               </span>
             </span>
             <span>
-              Realized: <span className={cn("font-mono", realizedPnlTotal >= 0 ? "text-buy" : "text-sell")}>
-                {realizedPnlTotal >= 0 ? "+" : ""}${realizedPnlTotal.toFixed(2)}
+              Realized (recent): <span className={cn("font-mono", recentRealizedPnl === undefined ? undefined : recentRealizedPnl >= 0 ? "text-buy" : "text-sell")}>
+                {formatPnl(recentRealizedPnl)}
               </span>
             </span>
             <Link
@@ -424,8 +425,8 @@ export function PositionsPanel({
               className="rounded-md border border-border/60 px-2 py-0.5 transition-colors hover:border-primary hover:text-primary"
               title="Open the Profit / Loss page"
             >
-              Total PnL: <span className={cn("font-mono font-bold", totalPnl >= 0 ? "text-buy" : "text-sell")}>
-                {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)}
+              Combined (recent): <span className={cn("font-mono font-bold", combinedPnl === undefined ? undefined : combinedPnl >= 0 ? "text-buy" : "text-sell")}>
+                {formatPnl(combinedPnl)}
               </span>
               <span className="ml-1">›</span>
             </Link>
@@ -811,7 +812,7 @@ export function PositionsPanel({
         </TabsContent>
 
         <TabsContent value="realizedPnl" className="flex-1 overflow-auto m-0">
-          {realizedPnl.length === 0 ? (
+          {!realizedPnl?.length ? (
             <div className="flex-1 flex items-center justify-center p-6 text-xs text-muted-foreground">
               No realized PnL yet. Closing a position records it here.
             </div>

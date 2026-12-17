@@ -17,13 +17,17 @@ const fmt = (n: number) => `${n >= 0 ? "+" : "-"}$${Math.abs(n).toLocaleString(u
 const tone = (n: number) => (n >= 0 ? "text-buy" : "text-sell");
 
 const PnL = () => {
-  const markets = useMarkets();
   const account = useAccount();
+  return <AccountPnL key={account} account={account} />;
+};
+
+function AccountPnL({ account }: { account: string }) {
+  const markets = useMarkets();
   const tickers = useFuturesTickers();
-  const [futures, setFutures] = useState<FuturesPositionDTO[]>([]);
-  const [realized, setRealized] = useState<RealizedPnlDTO[]>([]);
+  const [futures, setFutures] = useState<FuturesPositionDTO[] | null>(null);
+  const [realized, setRealized] = useState<RealizedPnlDTO[] | null>(null);
   const [cursor, setCursor] = useState<string | undefined>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(account));
   const [loadingMore, setLoadingMore] = useState(false);
 
   useEffect(() => {
@@ -33,27 +37,27 @@ const PnL = () => {
     const load = () => {
       getPositions(account)
         .then(r => { if (!cancelled) setFutures(r.futures ?? []); })
-        .catch(() => { if (!cancelled) setFutures([]); });
+        .catch(() => { if (!cancelled) setFutures(null); });
     };
     load();
     const interval = setInterval(load, 5000);
     getPnlHistory({ limit: PAGE_SIZE })
       .then(r => { if (!cancelled) { setRealized(r.entries ?? []); setCursor(r.nextCursor); } })
-      .catch(() => { if (!cancelled) setRealized([]); })
+      .catch(() => { if (!cancelled) setRealized(null); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; clearInterval(interval); };
   }, [account]);
 
   const loadMore = () => {
-    if (!cursor) return;
+    if (!cursor || loadingMore) return;
     setLoadingMore(true);
     getPnlHistory({ limit: PAGE_SIZE, before: cursor })
-      .then(r => { setRealized(prev => [...prev, ...(r.entries ?? [])]); setCursor(r.nextCursor); })
+      .then(r => { setRealized(prev => [...(prev ?? []), ...(r.entries ?? [])]); setCursor(r.nextCursor); })
       .catch(() => {})
       .finally(() => setLoadingMore(false));
   };
 
-  const open = useMemo(() => futures.map(p => {
+  const open = useMemo(() => (futures ?? []).map(p => {
     const size = parseFloat(p.size);
     const entry = parseFloat(p.entryPrice);
     const margin = parseFloat(p.margin);
@@ -65,9 +69,9 @@ const PnL = () => {
   }), [futures, tickers, markets]);
 
   const unrealized = open.reduce((s, p) => s + p.pnl, 0);
-  const realizedTotal = realized.reduce((s, p) => s + parseFloat(p.pnl), 0);
+  const realizedTotal = (realized ?? []).reduce((s, p) => s + parseFloat(p.pnl), 0);
   const total = unrealized + realizedTotal;
-  const pnls = realized.map(p => parseFloat(p.pnl));
+  const pnls = (realized ?? []).map(p => parseFloat(p.pnl));
   const wins = pnls.filter(n => n > 0).length;
   const losses = pnls.filter(n => n < 0).length;
   const winRate = wins + losses ? (wins / (wins + losses)) * 100 : 0;
@@ -80,7 +84,7 @@ const PnL = () => {
         <div className="flex items-center justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Profit / Loss</h1>
-            <p className="text-muted-foreground text-sm mt-1">Realized and unrealized PnL across your futures trades</p>
+            <p className="text-muted-foreground text-sm mt-1">Open futures positions and realized PnL from the history rows loaded below</p>
           </div>
           <Button asChild variant="outline" className="glass h-9">
             <Link to="/trade"><ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Trade</Link>
@@ -88,16 +92,16 @@ const PnL = () => {
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <Stat label="Total PnL" value={fmt(total)} valueClass={tone(total)} icon={total >= 0 ? TrendingUp : TrendingDown} highlight />
-          <Stat label="Realized PnL" value={fmt(realizedTotal)} valueClass={tone(realizedTotal)} sub={`${realized.length} closed${cursor ? "+" : ""}`} icon={Target} />
-          <Stat label="Unrealized PnL" value={fmt(unrealized)} valueClass={tone(unrealized)} sub={`${open.length} open position${open.length === 1 ? "" : "s"}`} icon={TrendingUp} />
-          <Stat label="Win Rate" value={`${winRate.toFixed(1)}%`} sub={`${wins}W / ${losses}L · Best ${fmt(best)} · Worst ${fmt(worst)}`} icon={Trophy} />
+          <Stat label="Combined PnL (loaded history)" value={futures && realized ? fmt(total) : "—"} valueClass={futures && realized ? tone(total) : undefined} sub="Unrealized + loaded realized PnL, not a lifetime total" icon={total >= 0 ? TrendingUp : TrendingDown} highlight />
+          <Stat label="Realized PnL (loaded history)" value={realized ? fmt(realizedTotal) : "—"} valueClass={realized ? tone(realizedTotal) : undefined} sub={realized ? realized.length + " closure records loaded" : undefined} icon={Target} />
+          <Stat label="Unrealized PnL" value={futures ? fmt(unrealized) : "—"} valueClass={futures ? tone(unrealized) : undefined} sub={futures ? open.length + " open positions" : undefined} icon={TrendingUp} />
+          <Stat label="Win Rate (loaded history)" value={realized?.length ? winRate.toFixed(1) + "%" : "—"} sub={realized?.length ? wins + "W / " + losses + "L · Best " + fmt(best) + " · Worst " + fmt(worst) : undefined} icon={Trophy} />
         </div>
 
         <section className="glass rounded-xl p-4">
           <h3 className="font-semibold mb-3">Open Positions (Unrealized)</h3>
           {open.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">No open positions.</div>
+            <div className="py-6 text-center text-xs text-muted-foreground">{futures ? "No open positions." : "Open positions are not available yet."}</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs font-mono">
@@ -130,8 +134,8 @@ const PnL = () => {
           <h3 className="font-semibold mb-3">Realized PnL History</h3>
           {loading ? (
             <div className="py-6 text-center text-xs text-muted-foreground">Loading…</div>
-          ) : realized.length === 0 ? (
-            <div className="py-6 text-center text-xs text-muted-foreground">No realized PnL yet. Closing a position records it here.</div>
+          ) : !realized?.length ? (
+            <div className="py-6 text-center text-xs text-muted-foreground">{realized ? "No realized PnL yet. Closing a position records it here." : "Realized PnL history is not available."}</div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-xs font-mono">
@@ -169,7 +173,7 @@ const PnL = () => {
       </div>
     </AppShell>
   );
-};
+}
 
 function Stat({ label, value, sub, valueClass, icon: Icon, highlight }: {
   label: string; value: string; sub?: string; valueClass?: string; icon: React.ElementType; highlight?: boolean;
