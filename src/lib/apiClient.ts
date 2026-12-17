@@ -173,9 +173,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-export function getDepth(symbol: string, market: string, levels = 20) {
+export function getDepth(symbol: string, market: string, levels = 20, opts?: Pick<RequestInit, "signal">) {
   const params = new URLSearchParams({ symbol, market, levels: String(levels) });
-  return req<DepthResponse>(`/depth?${params}`);
+  return req<DepthResponse>(`/depth?${params}`, opts);
 }
 
 // Real order-book-derived and settlement-derived numbers — no 24h
@@ -249,9 +249,9 @@ export function getMarkets(opts?: Pick<RequestInit, "cache" | "signal">) {
   return req<MarketMetadata[]>("/markets", opts);
 }
 
-export function getTrades(symbol: string, market: string, limit = 50) {
+export function getTrades(symbol: string, market: string, limit = 50, opts?: Pick<RequestInit, "signal">) {
   const params = new URLSearchParams({ symbol, market, limit: String(limit) });
-  return req<TradesResponse>(`/trades?${params}`);
+  return req<TradesResponse>(`/trades?${params}`, opts);
 }
 
 export function getBalance(account: string, asset: string) {

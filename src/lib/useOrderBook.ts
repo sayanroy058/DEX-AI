@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getDepth, getTrades } from "./apiClient";
 import { wsClient, WSEvent } from "./wsClient";
 import type { OrderBookLevel, Trade } from "./mockData";
@@ -7,105 +7,121 @@ function toLevel(d: { price: string; size: string; total: string }): OrderBookLe
   return { price: Number(d.price), size: Number(d.size), total: Number(d.total) };
 }
 
-export function useOrderBook(symbol: string, market: string, levels = 20) {
-  const [bids, setBids] = useState<OrderBookLevel[]>([]);
-  const [asks, setAsks] = useState<OrderBookLevel[]>([]);
+const EMPTY_BOOK = { bids: [] as OrderBookLevel[], asks: [] as OrderBookLevel[] };
+const EMPTY_TRADES: Trade[] = [];
 
-  const refresh = useCallback(() => {
-    if (!symbol || !market) return;
-    getDepth(symbol, market, levels)
-      .then((res) => {
-        setBids(res.bids.map(toLevel));
-        setAsks(res.asks.map(toLevel));
-      })
-      .catch(() => {});
-  }, [symbol, market, levels]);
+export function useOrderBook(symbol: string, market: string, levels = 20) {
+  const scope = useMemo(() => ({ symbol, market, levels }), [symbol, market, levels]);
+  const [snapshot, setSnapshot] = useState<{ scope: typeof scope; book: typeof EMPTY_BOOK }>();
 
   useEffect(() => {
-    refresh();
-    // Subscription filtering: tell the hub this tab only needs events for the
-    // market on screen. Additive and re-declared on reconnect by wsClient.
-    if (symbol && market) wsClient.wantStreams([`${symbol}|${market}`]);
-    // The order/trade event stream can fire many times per second (the MM
-    // requotes its whole ladder on every 1s index publication). Re-GETting
-    // /depth on EVERY event was the trade page's single largest HTTP cost
-    // (~24 KB/s of book snapshots). Coalescing to at most one refresh per
-    // 500ms keeps the book visually live — the UI can't render faster than
-    // the eye reads anyway — while cutting depth traffic by ~an order of
-    // magnitude under active markets.
-    let inFlight = false;
+    if (!symbol || !market) return;
+    const abort = new AbortController();
+    let refreshing = false;
     let pending = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    // At most one outstanding request per scope. Events during it request
+    // one trailing snapshot, at most once per 500ms under sustained churn.
     const schedule = () => {
-      if (inFlight) {
-        pending = true;
-        return;
-      }
-      inFlight = true;
-      window.setTimeout(() => {
+      if (abort.signal.aborted) return;
+      pending = true;
+      if (refreshing || timer !== undefined) return;
+      timer = setTimeout(() => {
+        timer = undefined;
         refresh();
-        inFlight = false;
-        if (pending) {
-          pending = false;
-          schedule();
-        }
       }, 500);
     };
+    const refresh = () => {
+      if (abort.signal.aborted) return;
+      refreshing = true;
+      pending = false;
+      getDepth(symbol, market, levels, { signal: abort.signal })
+        .then(({ bids, asks }) => {
+          if (!abort.signal.aborted) {
+            setSnapshot({ scope, book: { bids: bids.map(toLevel), asks: asks.map(toLevel) } });
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          refreshing = false;
+          if (pending) schedule();
+        });
+    };
+
+    refresh();
     const unsub = wsClient.subscribe((evt: WSEvent) => {
       if (evt.symbol === symbol && evt.market === market) schedule();
     });
+    wsClient.wantStreams([symbol + "|" + market]);
+
     return () => {
+      abort.abort();
+      if (timer !== undefined) clearTimeout(timer);
       unsub();
     };
-  }, [symbol, market, refresh]);
+  }, [scope, symbol, market, levels]);
 
-  return { bids, asks };
+  // Render no levels immediately on a switch (even before effect cleanup).
+  // The scope object also distinguishes switching back to the same symbol.
+  return snapshot?.scope === scope ? snapshot.book : EMPTY_BOOK;
+}
+
+function mergeTrades(preferred: Trade[], other: Trade[], limit: number): Trade[] {
+  const seen = new Set<string>();
+  return [...preferred, ...other].filter(({ id }) => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  }).slice(0, limit);
 }
 
 export function useRecentTrades(symbol: string, market: string, limit = 30) {
-  const [trades, setTrades] = useState<Trade[]>([]);
+  const scope = useMemo(() => ({ symbol, market, limit }), [symbol, market, limit]);
+  const [snapshot, setSnapshot] = useState<{ scope: typeof scope; trades: Trade[] }>();
 
   useEffect(() => {
     if (!symbol || !market) return;
-    let cancelled = false;
-    getTrades(symbol, market, limit)
-      .then((res) => {
-        if (cancelled) return;
-        setTrades(
-          res.trades.map((t) => ({
-            id: t.id,
-            price: Number(t.price),
-            size: Number(t.quantity),
-            side: t.side === "BUY" ? "buy" : "sell",
-            time: t.timestamp,
-          }))
-        );
+    const abort = new AbortController();
+    getTrades(symbol, market, limit, { signal: abort.signal })
+      .then(({ trades }) => {
+        if (abort.signal.aborted) return;
+        const rows = trades.map((t): Trade => ({
+          id: t.id,
+          price: Number(t.price),
+          size: Number(t.quantity),
+          side: t.side === "BUY" ? "buy" : "sell",
+          time: t.timestamp,
+        }));
+        setSnapshot((prev) => ({
+          scope,
+          trades: mergeTrades(prev?.scope === scope ? prev.trades : EMPTY_TRADES, rows, limit),
+        }));
       })
       .catch(() => {});
 
     const unsub = wsClient.subscribe((evt: WSEvent) => {
-      if (evt.type !== "TRADE" || !evt.trade) return;
+      if (abort.signal.aborted || evt.type !== "TRADE" || !evt.trade) return;
       if (evt.symbol !== symbol || evt.market !== market) return;
       const t = evt.trade;
-      const takerSide = t.makerSide === "BUY" ? "sell" : "buy";
-      setTrades((prev) =>
-        [
-          {
-            id: t.id,
-            price: Number(t.price),
-            size: Number(t.quantity),
-            side: takerSide as "buy" | "sell",
-            time: new Date(t.executedAt).getTime(),
-          },
-          ...prev,
-        ].slice(0, limit)
-      );
+      const row: Trade = {
+        id: t.id,
+        price: Number(t.price),
+        size: Number(t.quantity),
+        side: t.makerSide === "BUY" ? "sell" : "buy",
+        time: new Date(t.executedAt).getTime(),
+      };
+      setSnapshot((prev) => ({
+        scope,
+        trades: mergeTrades([row], prev?.scope === scope ? prev.trades : EMPTY_TRADES, limit),
+      }));
     });
 
     return () => {
-      cancelled = true;
+      abort.abort();
       unsub();
     };
-  }, [symbol, market, limit]);
+  }, [scope, symbol, market, limit]);
 
-  return trades;
+  return snapshot?.scope === scope ? snapshot.trades : EMPTY_TRADES;
 }
