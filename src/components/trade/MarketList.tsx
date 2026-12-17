@@ -59,12 +59,8 @@ export function MarketList({
   // its chart and disable the trade panel to match — browsing Forex should
   // visibly do something even though there's nothing to select yet.
   onComingSoonChange?: (comingSoon: boolean) => void;
-  // Optional controlled kind ("spot"/"perp"/"options"/"fav"), so the trade
-  // page can keep this list's Spot/Future sub-tab in sync with the trade
-  // panel's own Spot/Futures tab (selecting either one switches both).
-  // Uncontrolled (kind omitted) falls back to internal state, defaulting to
-  // "spot" — every other MarketList usage (e.g. a future standalone Markets
-  // page) keeps working exactly as before.
+  // Optional controlled browser filter. Only selecting an instrument changes
+  // the active trade ticket.
   kind?: MarketKind | "fav";
   onKindChange?: (k: MarketKind | "fav") => void;
 }) {
@@ -256,6 +252,8 @@ export function MarketList({
           return (
             <button
               key={m.symbol}
+              aria-label={m.symbol}
+              aria-current={isActive ? "true" : undefined}
               onClick={() => onSelect(m.symbol)}
               className={cn(
                 "w-full grid grid-cols-12 gap-1 px-3 py-1.5 text-xs items-center hover:bg-muted/30 transition-colors group",
@@ -270,7 +268,9 @@ export function MarketList({
                   <Star className="h-2.5 w-2.5" fill={isFav ? "currentColor" : "none"} />
                 </span>
                 <div className="text-left min-w-0">
-                  <div className="font-semibold truncate">{m.base}</div>
+                  <div className="font-semibold truncate">{m.base}{kind === "fav" && (
+                    <span className="ml-1 text-[9px] text-muted-foreground">{KIND_LABEL[m.category]}</span>
+                  )}</div>
                 </div>
               </div>
               <div className="col-span-5 text-right font-mono text-[11px]">{formatPrice(m.price)}</div>

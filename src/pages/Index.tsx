@@ -16,7 +16,7 @@ import { PanelGroup, Panel, PanelResizeHandle, type ImperativePanelGroupHandle, 
 import { Calculator, GripVertical, ChevronLeft, ChevronRight, ChevronUp, ChevronDown, X, BarChart2, BookOpen, ArrowLeftRight, List, Plus, Trash2, LineChart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatPrice, MarketKind } from "@/lib/mockData";
-import { backendMarketFor, backendOptionsMarketFor } from "@/lib/backendMarkets";
+import { backendMarketFor, backendOptionsMarketFor, registeredTradeSymbolFor } from "@/lib/backendMarkets";
 import { useOrderBook, useRecentTrades } from "@/lib/useOrderBook";
 import { OrderBookRow } from "@/components/trade/OrderBookRow";
 import { useOrders } from "@/lib/useOrders";
@@ -903,7 +903,8 @@ const Index = () => {
   // Markets page deep-links here as /trade?symbol=…&mode=spot|futures.
   const [searchParams] = useSearchParams();
   const linkedSymbol = searchParams.get("symbol");
-  const [symbol, setSymbol] = useState(linkedSymbol || "BI2X-BI2XUSD");
+  const linkedMode = searchParams.get("mode");
+  const [symbol, setSymbol] = useState(linkedSymbol || (linkedMode === "futures" ? "BI2X-PERP" : "BI2X-BI2XUSD"));
   const [collapsed, setCollapsed] = useState(false);
   // True while the user is browsing a coming-soon tab/kind in MarketList
   // (Forex, Commodity, Stocks, or Options) — independent of `symbol`, since
@@ -936,49 +937,21 @@ const Index = () => {
   const isOptionsMarket = market?.category === "options";
   const baseAsset = market?.base ?? symbol.split("-")[0] ?? "";
   const backendOptions = backendOptionsMarketFor(baseAsset);
-  const linkedMode = searchParams.get("mode");
-  const [tradeMode, setTradeMode] = useState<MarketMode>(
-    linkedMode === "futures" || linkedMode === "options" ? linkedMode : "spot",
+  // The selected, registered instrument owns the executable market. The
+  // browser filters (including favorites) never change the active ticket.
+  // A contradictory URL mode must not override the instrument either.
+  const selectedMarket = backendMarketFor(symbol);
+  const tradeMode: MarketMode = selectedMarket?.market === "SPOT" ? "spot"
+    : selectedMarket?.market === "FUTURES" ? "futures"
+    : (isOptionsMarket || linkedMode === "options") ? "options"
+    : linkedMode === "futures" ? "futures" : "spot";
+  const [marketListKind, setMarketListKind] = useState<MarketKind | "fav">(
+    () => linkedMode === "options" ? "options" : tradeMode === "futures" ? "perp" : tradeMode,
   );
-  // The left market browser and right trade ticket have independent mode
-  // selections. Choosing a row category in the left browser can still choose
-  // the corresponding trade mode, but changing the right ticket must not
-  // switch the left browser's Spot/Future filter.
-  const kindForTradeMode = (m: MarketMode): MarketKind | "fav" => (m === "futures" ? "perp" : m);
-  const tradeModeForKind = (k: MarketKind | "fav"): MarketMode => (k === "perp" ? "futures" : k === "fav" ? "spot" : k);
-  const [marketListKind, setMarketListKind] = useState<MarketKind | "fav">(() => kindForTradeMode(tradeMode));
-  const handleKindChange = (k: MarketKind | "fav") => {
-    setMarketListKind(k);
-    setTradeMode(tradeModeForKind(k));
-  };
-  // Fixed 2026-09-15: switching market TYPE via TradePanel's own Spot/
-  // Futures tabs (as opposed to picking a row in the left MarketList) used
-  // to update tradeMode WITHOUT ever touching `symbol` — e.g. opening BI2X
-  // SPOT ("BI2X-BI2XUSD") from the left panel, then clicking "Futures" on
-  // the right panel, left `symbol` at the stale SPOT string. backendMarkets'
-  // REGISTERED table keys spot/futures separately even for the same base
-  // asset ("BI2X-BI2XUSD" -> SPOT vs "BI2X-PERP" -> FUTURES), so the panel
-  // then showed Futures-only controls (leverage, margin mode) while actually
-  // wired to the SPOT market/metadata underneath -- a submitted order in
-  // that state would have gone to the engine as a SPOT order despite every
-  // visible control being futures-specific. handleTradeModeChange keeps
-  // `symbol` in sync with whichever mode the user just chose, for the SAME
-  // base asset, following the same "<BASE>-PERP" / "<BASE>-BI2XUSD" display
-  // convention used everywhere else (see backendMarkets.ts's REGISTERED
-  // table and this file's own baseAsset derivation above). Passed to
-  // TradePanel as onModeChange in place of setTradeMode directly.
-  const handleTradeModeChange = (m: MarketMode) => {
-    setTradeMode(m);
-    if (m === "futures") {
-      setSymbol(`${baseAsset}-PERP`);
-    } else if (m === "spot") {
-      // Not every base asset has a SPOT market (see backendMarkets.ts:
-      // ETH/AVAX/LINK/SOL/DOGE/TAO/ADA/XRP are FUTURES-ONLY) -- only BI2X
-      // and (formerly) BTC ever had one. Falling back to the existing
-      // symbol rather than guessing a SPOT pair that doesn't exist avoids
-      // silently landing on a dead/unregistered market.
-      setSymbol(baseAsset === "BI2X" ? "BI2X-BI2XUSD" : symbol);
-    }
+  const handleTradeModeChange = (mode: MarketMode) => {
+    if (mode === "options") return;
+    const next = registeredTradeSymbolFor(baseAsset, mode === "spot" ? "SPOT" : "FUTURES");
+    if (next) setSymbol(next);
   };
   const optionLayoutActive = isOptionsMarket && !!backendOptions;
   const [optionContracts, setOptionContracts] = useState<OptionChainEntry[]>([]);
@@ -1012,10 +985,6 @@ const Index = () => {
   const [draggingId, setDraggingId] = useState<PanelId | null>(null);
   const [positionsMinimized, setPositionsMinimized] = useState(false);
   const lowerPositionsMinimized = slots[2] === "positions" && positionsMinimized;
-
-  useEffect(() => {
-    if (isOptionsMarket) setTradeMode("options");
-  }, [isOptionsMarket, symbol]);
 
   useEffect(() => {
     if (optionLayoutActive) setCollapsed(true);
@@ -1101,7 +1070,7 @@ const Index = () => {
             onToggleCollapse={() => setCollapsed(c => !c)}
             onComingSoonChange={setBrowsingComingSoon}
             kind={marketListKind}
-            onKindChange={handleKindChange}
+            onKindChange={setMarketListKind}
           />
         );
       case "chart":
@@ -1262,7 +1231,7 @@ const Index = () => {
                     onToggleCollapse={() => {}}
                     onComingSoonChange={setBrowsingComingSoon}
                     kind={marketListKind}
-                    onKindChange={handleKindChange}
+                    onKindChange={setMarketListKind}
                   />
                 </div>
               )}

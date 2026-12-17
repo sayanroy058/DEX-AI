@@ -80,6 +80,14 @@ export function backendMarketFor(frontendSymbol: string) {
   return REGISTERED[frontendSymbol] ?? null;
 }
 
+// Resolve a sibling instrument for the trade ticket; never guess an unregistered
+// symbol or change the active instrument when the user is only filtering a list.
+export function registeredTradeSymbolFor(baseAsset: string, market: "SPOT" | "FUTURES"): string | undefined {
+  return Object.keys(REGISTERED).find(displaySymbol =>
+    REGISTERED[displaySymbol].market === market && displaySymbol.split("-")[0] === baseAsset
+  );
+}
+
 // All backend-registered FUTURES symbol/market pairs, engine-symbol form
 // (e.g. "BTC-USDC", not "BTC-PERP"). Used to batch-fetch real tickers
 // (mark price, MMR) for every open position's symbol at once, instead of

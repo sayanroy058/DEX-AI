@@ -1,0 +1,145 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { TradePanel } from "@/components/trade/TradePanel";
+import type { useOrders } from "@/lib/useOrders";
+import Index from "./Index";
+
+const fixture = vi.hoisted(() => ({
+  place: vi.fn(async (_order: unknown) => ({ orderId: "mock-order", status: "OPEN", filled: "0" })),
+  useSpotMetadata: false,
+  markets: [
+    { symbol: "BI2X-BI2XUSD", base: "BI2X", category: "spot", asset: "crypto", favorite: true, price: 100, change24h: 0 },
+    { symbol: "BI2X-PERP", base: "BI2X", category: "perp", asset: "crypto", price: 100, change24h: 0 },
+    { symbol: "BTC-PERP", base: "BTC", category: "perp", asset: "crypto", favorite: true, price: 100, change24h: 0 },
+  ],
+}));
+
+vi.mock("@/lib/useOrders", () => ({ useOrders: () => ({ place: fixture.place, orders: [] }) }));
+vi.mock("@/lib/account", () => ({ useAccount: () => "test-account" }));
+vi.mock("@/lib/useWallet", () => ({
+  useWallet: () => ({
+    connected: true,
+    balances: [{ asset: "BI2XUSD", available: 1000 }],
+    balancesByArea: { FUTURES: { available: 1000 } },
+  }),
+}));
+vi.mock("@/lib/useMarketMetadata", async () => {
+  const { backendMarketFor } = await import("@/lib/backendMarkets");
+  return {
+    useMarketMetadata: (symbol: string) => {
+      const displaySymbol = fixture.useSpotMetadata ? "BI2X-BI2XUSD" : symbol;
+      const market = backendMarketFor(displaySymbol);
+      return market && {
+        ...market, displaySymbol, quoteCurrency: "BI2XUSD", takerFeePct: "0", enabledOrderTypes: ["LIMIT", "MARKET"],
+        lotSize: "0.001", tickSize: "0.01", minNotional: "1", maxPrice: "100000",
+        maxQuantity: "100000", maxLeverage: 10, maintenanceMarginRatePct: "0.5",
+      };
+    },
+  };
+});
+vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => null }));
+vi.mock("@/lib/useMarkets", () => ({
+  useMarket: (symbol: string) => fixture.markets.find((m) => m.symbol === symbol),
+  useMarkets: () => fixture.markets,
+}));
+vi.mock("@/lib/useLivePrice", () => ({ useLivePrice: () => 100 }));
+vi.mock("@/lib/useOrderBook", () => ({
+  useOrderBook: () => ({ bids: [], asks: [] }), useRecentTrades: () => [],
+}));
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
+vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("@/components/trade/MarketHeader", () => ({ MarketHeader: () => null }));
+vi.mock("@/components/trade/TradingChart", () => ({ TradingChart: () => null }));
+vi.mock("@/components/trade/PositionsPanel", () => ({ PositionsPanel: () => null }));
+vi.mock("@/components/trade/UnresolvedOrdersBanner", () => ({ UnresolvedOrdersBanner: () => null }));
+vi.mock("react-resizable-panels", () => ({
+  Panel: ({ children }: { children: React.ReactNode }) => children,
+  PanelGroup: ({ children }: { children: React.ReactNode }) => children,
+  PanelResizeHandle: () => null,
+}));
+
+function renderPage(url = "/trade") {
+  return render(<MemoryRouter initialEntries={[url]}><TooltipProvider><Index /></TooltipProvider></MemoryRouter>);
+}
+
+function submit(label: string, market: "SPOT" | "FUTURES", symbol = "BI2X-BI2XUSD") {
+  fixture.place.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  expect(fixture.place).toHaveBeenCalledTimes(1);
+  expect(fixture.place).toHaveBeenCalledWith(expect.objectContaining({ market, symbol }));
+}
+
+function clickTab(name: string) {
+  fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0, ctrlKey: false });
+}
+
+describe("trade ticket instrument routing", () => {
+  beforeEach(() => {
+    fixture.place.mockClear();
+    fixture.useSpotMetadata = false;
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+
+  it("keeps Spot selected while browsing Future and keeps Future selected while browsing Spot", () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Future" }));
+    submit("Buy BI2X", "SPOT");
+    fireEvent.click(screen.getByRole("button", { name: "BI2X-PERP" }));
+    submit("Open Long 10x", "FUTURES");
+    fireEvent.click(screen.getByRole("button", { name: "Spot" }));
+    submit("Open Long 10x", "FUTURES");
+    fireEvent.click(screen.getByRole("button", { name: "BI2X-BI2XUSD" }));
+    submit("Buy BI2X", "SPOT");
+  });
+
+  it("routes the right ticket's Spot and Futures tabs to the correct sibling without switching filters", () => {
+    renderPage();
+    expect(screen.queryByRole("button", { name: "BI2X-PERP" })).not.toBeInTheDocument();
+    clickTab("Futures");
+    submit("Open Long 10x", "FUTURES");
+    expect(screen.queryByRole("button", { name: "BI2X-PERP" })).not.toBeInTheDocument();
+    clickTab("Spot");
+    submit("Buy BI2X", "SPOT");
+  });
+
+  it("selects each instrument correctly from the mixed Favorites list", () => {
+    renderPage();
+    fireEvent.click(screen.getByTitle("Favorites"));
+    fireEvent.click(screen.getByRole("button", { name: "BTC-PERP" }));
+    expect(screen.getByRole("tab", { name: "Spot" })).toBeDisabled();
+    submit("Open Long 10x", "FUTURES", "BTC-BI2XUSD");
+    fireEvent.click(screen.getByRole("button", { name: "BI2X-BI2XUSD" }));
+    submit("Buy BI2X", "SPOT");
+  });
+
+  it.each([
+    ["/trade?symbol=BI2X-BI2XUSD&mode=futures", "Buy BI2X", "SPOT"],
+    ["/trade?symbol=BI2X-PERP&mode=spot", "Open Long 10x", "FUTURES"],
+    ["/trade?mode=futures", "Open Long 10x", "FUTURES"],
+  ] as const)("allows only the registered instrument market for %s", (url, label, market) => {
+    renderPage(url);
+    submit(label, market);
+  });
+
+  it("does not submit an unknown instrument", () => {
+    renderPage("/trade?symbol=UNKNOWN-PERP&mode=futures");
+    fireEvent.click(screen.getByRole("button", { name: "Open Long 10x" }));
+    expect(fixture.place).not.toHaveBeenCalled();
+  });
+
+  it("does not submit when the ticket and instrument disagree", () => {
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" mode="futures" price={100}
+      orders={{ place: fixture.place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Open Long 10x" }));
+    expect(fixture.place).not.toHaveBeenCalled();
+  });
+
+  it("does not submit while the previous market's metadata is still exposed", () => {
+    fixture.useSpotMetadata = true;
+    renderPage("/trade?symbol=BI2X-PERP");
+    fireEvent.click(screen.getByRole("button", { name: "Open Long 10x" }));
+    expect(fixture.place).not.toHaveBeenCalled();
+  });
+});

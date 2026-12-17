@@ -10,7 +10,7 @@ import { formatPrice } from "@/lib/mockData";
 import { TrendingUp, TrendingDown, Info, Zap, Shield, Calculator, ChevronDown } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
-import { backendMarketFor, backendOptionsMarketFor, optionInstrumentSymbol, registeredSpotSymbols } from "@/lib/backendMarkets";
+import { backendMarketFor, backendOptionsMarketFor, optionInstrumentSymbol, registeredTradeSymbolFor } from "@/lib/backendMarkets";
 import { useOrders } from "@/lib/useOrders";
 import { getOptionChain, OptionChainEntry, submitAttachedOrder, SubmitOrderParams } from "@/lib/apiClient";
 import { useWallet } from "@/lib/useWallet";
@@ -50,10 +50,8 @@ export function TradePanel({
   symbol: string;
   price: number;
   selectedOption?: OptionChainEntry | null;
-  // Optional controlled mode, so the trade page can keep this panel's Spot/
-  // Futures/Options tab in sync with the market list's own Spot/Future
-  // sub-tab (selecting either one switches both). Uncontrolled (mode
-  // omitted) falls back to internal state, defaulting to "spot".
+  // For the trade page the active instrument determines this mode. Browser
+  // filters do not drive the ticket.
   mode?: MarketMode;
   onModeChange?: (mode: MarketMode) => void;
   orders: ReturnType<typeof useOrders>;
@@ -71,7 +69,7 @@ export function TradePanel({
   // doc comment on REGISTERED). The Spot tab is disabled for any other
   // base asset instead of letting the user select a mode with no live
   // market behind it.
-  const hasSpotMarket = registeredSpotSymbols().some((s) => s.symbol.split("-")[0] === baseAsset);
+  const hasSpotMarket = !!registeredTradeSymbolFor(baseAsset, "SPOT");
   const marketMetadata = useMarketMetadata(symbol);
   const indexPrice = useIndexPrice(baseAsset);
   // Splitting the display symbol (e.g. "BTC-PERP") gave "PERP" as the quote
@@ -80,24 +78,12 @@ export function TradePanel({
   // always right, whatever the display symbol's suffix convention is.
   const quoteAsset = marketMetadata?.quoteCurrency || symbol.split("-")[1] || "BI2XUSD";
   const walletState = useWallet();
-  const [uncontrolledMode, setUncontrolledMode] = useState<MarketMode>("spot");
-  const mode = controlledMode ?? uncontrolledMode;
-  const setMode = setUncontrolledMode;
+  const mode = controlledMode ?? (backendMarket?.market === "FUTURES" ? "futures" : "spot");
   const [side, setSide] = useState<Side>(initialSide ?? "buy");
   const isSpotSell = mode === "spot" && side === "sell";
   const isSpotBuy = mode === "spot" && side === "buy";
   const isOptions = mode === "options";
 
-  // If the symbol changes to a base asset with no Spot market while this
-  // panel is already showing Spot mode (e.g. switching from BI2X to BTC in
-  // the market list), fall back to Futures instead of leaving the panel
-  // stuck on a now-disabled tab with a dead order form behind it.
-  useEffect(() => {
-    if (mode === "spot" && !hasSpotMarket) {
-      setMode("futures");
-      onModeChange?.("futures");
-    }
-  }, [mode, hasSpotMarket, onModeChange, setMode]);
   const quoteBalance = walletState.balances.find((b) => b.asset === quoteAsset)?.available ?? 0;
   const baseBalance = walletState.balances.find((b) => b.asset === baseAsset)?.available ?? 0;
   // Buys spend quote currency; spot sells spend the purchased base asset.
@@ -440,7 +426,18 @@ export function TradePanel({
       return;
     }
 
-    if (!marketMetadata) {
+    const ticketMarket = mode === "spot" ? "SPOT" : "FUTURES";
+    if (backendMarket.market !== ticketMarket) {
+      toast.error("Selected market does not match the trade ticket", {
+        description: "Select the instrument again before placing an order.",
+      });
+      return;
+    }
+
+    // The market metadata hook can briefly hold the previous instrument while
+    // the selection changes. Never validate one market with another's rules.
+    if (!marketMetadata || marketMetadata.market !== ticketMarket
+      || marketMetadata.symbol !== backendMarket.symbol || marketMetadata.displaySymbol !== symbol) {
       toast.error("Market configuration unavailable", {
         description: "Order validation is waiting for the exchange market configuration. Please try again shortly.",
       });
@@ -581,9 +578,7 @@ export function TradePanel({
     setLeverageInput(String(next));
   };
   const handleModeChange = (value: string) => {
-    const nextMode = value as MarketMode;
-    setMode(nextMode);
-    onModeChange?.(nextMode);
+    onModeChange?.(value as MarketMode);
   };
   const setSizePercentValue = (value: number) => {
     const next = clamp(value, 0.004, 100);
