@@ -45,7 +45,7 @@ export function protectionTargetError(side: "buy" | "sell", reference: number, t
 
 export function protectionFeedback(result: OrderResponse, tp: boolean, sl: boolean) {
   if (!tp && !sl) return { pending: false, missing: [] };
-  if (result.protectionPending && Number(result.filled) === 0) {
+  if (result.protectionPending && !result.takeProfitId && !result.stopLossId) {
     return { pending: true, missing: [] };
   }
   const missing = [];

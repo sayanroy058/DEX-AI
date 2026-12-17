@@ -452,6 +452,7 @@ it("distinguishes queued protection from a missing leg after a fill", async () =
   const { protectionFeedback } = await import("./attachedOrderIntent");
   const response = { orderId: "one", status: "OPEN", filled: "0", trades: 0, protectionPending: true };
   expect(protectionFeedback(response, true, true)).toEqual({ pending: true, missing: [] });
+  expect(protectionFeedback({ ...response, filled: "1" }, true, true)).toEqual({ pending: true, missing: [] });
   expect(protectionFeedback({ ...response, protectionPending: false }, true, false)).toEqual({
     pending: false, missing: ["Take Profit"],
   });

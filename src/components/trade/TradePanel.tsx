@@ -554,9 +554,15 @@ export function TradePanel({
       // exposure the success toast above would otherwise hide entirely.
       const protection = protectionFeedback(res, tpEnabled, slEnabled);
       if (protection.pending) {
-        toast.info("Protection is waiting for an entry fill", {
-          description: "No protective exit is active until the entry fills.",
-        });
+        if (Number(res.filled) > 0) {
+          toast.info("Protection is being set up", {
+            description: "The entry filled. Check open orders for confirmed protective exits.",
+          });
+        } else {
+          toast.info("Protection is waiting for an entry fill", {
+            description: "No protective exit is active until the entry fills.",
+          });
+        }
       } else if (protection.missing.length > 0) {
         toast.warning(`${protection.missing.join(" and ")} not attached`, {
           description: Number(res.filled) > 0
