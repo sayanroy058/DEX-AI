@@ -1064,15 +1064,20 @@ function TradeTicket({
             ? `${side === "buy" ? "Buy" : "Sell"} ${optType.toUpperCase()}`
             : isSpot
               ? `${side === "buy" ? "Buy" : "Sell"} ${symbol.split("-")[0]}`
-              : `${side === "buy" ? "Open Long" : "Open Short"} ${leverage}x`}
+              : reduceOnly
+                ? side === "buy" ? "Reduce Short" : "Reduce Long"
+                : `${side === "buy" ? "Open Long" : "Open Short"} ${leverage}x`}
         </Button>
       </div>
       <AlertDialog open={marketConfirmOpen} onOpenChange={setMarketConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Confirm leveraged market order</AlertDialogTitle>
+            <AlertDialogTitle>{reduceOnly ? "Confirm reduce-only market order" : "Confirm leveraged market order"}</AlertDialogTitle>
             <AlertDialogDescription>
-              This {leverage}x market order may execute up to {slippageBps || "0"} bps from the best available price.
+              {reduceOnly
+                ? (side === "buy" ? "This order can only reduce a short position." : "This order can only reduce a long position.")
+                : ("This " + leverage + "x market order may execute up to " + (slippageBps || "0") + " bps from the best available price.")}
+              {reduceOnly && (" Maximum slippage: " + (slippageBps || "0") + " bps.")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

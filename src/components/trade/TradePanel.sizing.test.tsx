@@ -84,3 +84,17 @@ describe("executable order sizing", () => {
     expect((qty + 0.001) * 100.5 * 1.0015).toBeGreaterThan(1000);
   });
 });
+
+it.each([
+  ["buy", "Reduce Short", "Open Long 10x", "BUY"],
+  ["sell", "Reduce Long", "Open Short 10x", "SELL"],
+] as const)("labels the Futures %s reduce-only action by the position it reduces", (side, reduce, open, submittedSide) => {
+  place.mockClear();
+  render(ticket("BTC-PERP", 100, side));
+  expect(screen.getByRole("button", { name: open })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Reduce only" }));
+  expect(screen.queryByRole("button", { name: open })).not.toBeInTheDocument();
+  enter("Custom order size", "25");
+  click(reduce);
+  expect(place).toHaveBeenCalledWith(expect.objectContaining({ market: "FUTURES", side: submittedSide, reduceOnly: true }));
+});
