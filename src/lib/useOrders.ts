@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { submitOrder, cancelOrder, getOrders, SubmitOrderParams } from "./apiClient";
+import { submitOrder, cancelOrder, getOrders, getMarkets, type SubmitOrderParams, type OpenOrderDTO } from "./apiClient";
+import { checkEditMarket, replacementFields, sameFill, type EditInput } from "./orderEdit";
 import { wsClient, WSEvent } from "./wsClient";
 import {
   cancelAndReplace,
+  canonicalize,
+  CancelledWithoutReplacement,
   dismissIntent,
   isRetryable,
   listUnresolvedIntents,
@@ -17,20 +20,7 @@ import { me } from "./authApi";
 import { submitAttachedWithIntent, type AttachedOrderParams } from "./attachedOrderIntent";
 import { usePollingResource } from "./usePollingResource";
 
-export type OpenOrder = {
-  id: string;
-  symbol: string;
-  market: string;
-  side: "BUY" | "SELL";
-  price?: string;
-  qty: string;
-  filled: string;
-  status: string;
-  // Set only for a take-profit or stop-loss leg belonging to an attached
-  // order group; empty for a regular standalone order.
-  groupId?: string;
-  groupRole?: "TP" | "SL";
-};
+export type OpenOrder = OpenOrderDTO;
 
 const TERMINAL = new Set(["FILLED", "CANCELLED", "REJECTED"]);
 
@@ -191,11 +181,12 @@ export function useOrders(account: string) {
           status: res.status,
         });
         publish();
+        triggerRefetch(); // only server-confirmed terms are editable
       }
       wallet.refreshBalances().catch(() => {});
       return res;
     },
-    [account, publish]
+    [account, publish, triggerRefetch]
   );
 
   const placeAttached = useCallback(
@@ -218,43 +209,37 @@ export function useOrders(account: string) {
     [publish]
   );
 
-  // There is no backend amend/modify endpoint (only place + cancel), so a
-  // "modify" is cancel-then-resubmit: cancel the resting order for its
-  // remaining unfilled qty, then place a new order with the edited
-  // price/qty. Not atomic — the old order's book priority is lost and,
-  // between the two calls, the market could move or the remainder could
-  // fill/partially fill first (submitOrder validates qty > 0 for what's
-  // still open, but a fill racing the cancel is possible and surfaces as a
-  // normal cancel-failure to the caller). Acceptable tradeoff: this ships
-  // without needing a new engine order-book amend path.
+  // Cancel-and-replace loses queue priority. Check the live terms and
+  // quantity before cancellation, then verify the final fill count again.
   const modify = useCallback(
-    // Only symbol/market/id/side are ever read below — was typed as the full
-    // OpenOrder, which forced every caller to supply filled/status values
-    // that mean nothing here (e.g. Order History rows, which don't carry an
-    // OpenOrder at all). Narrowed to what this function actually uses.
-    async (
-      o: Pick<OpenOrder, "id" | "symbol" | "market" | "side">,
-      next: { price?: string; qty: string },
-      opts: IntentOptions = {},
-    ) => {
-      const fields = {
-        symbol: o.symbol,
-        market: o.market,
-        side: o.side,
-        type: next.price ? ("LIMIT" as const) : ("MARKET" as const),
-        qty: next.qty,
-        price: next.price,
-      };
-      // Cancel runs at most once per order; the replacement is retried with
-      // the same ID. See cancelAndReplace in orderIntent.ts.
+    async (o: OpenOrder, next: EditInput, opts: IntentOptions = {}) => {
+      const fields = replacementFields(o, next);
+      if (!opts.retry) {
+        const [live, rules] = await Promise.all([
+          getOrders(account, { cache: "no-store" }),
+          getMarkets({ cache: "no-store" }),
+        ]);
+        const current = live.orders.find((row) => row.id === o.id);
+        if (!current || canonicalize(current) !== canonicalize(o)) {
+          throw new Error("This order changed. Review its remaining quantity and try again.");
+        }
+        checkEditMarket(o, next, rules.find((m) => m.symbol === o.symbol && m.market === o.market));
+      }
       const res = await cancelAndReplace(
         o.id,
-        { kind: "modify", cancelled: o.id, account, ...fields },
+        { kind: "modify", cancelled: o.id, account, source: o, ...fields },
         async () => {
-          await cancelOrder(o.symbol, o.market, o.id);
+          const cancellation = await cancelOrder(o.symbol, o.market, o.id);
+          if (cancellation.orderId !== o.id || cancellation.status !== "CANCELLED") {
+            throw new Error("Cancellation is unconfirmed. No replacement was sent.");
+          }
           if (ordersRef.current.delete(o.id)) publish();
+          if (!sameFill(cancellation.filled, o.filled)) {
+            wallet.refreshBalances().catch(() => {});
+            throw new CancelledWithoutReplacement("The filled amount changed. The remainder was cancelled and no replacement was sent.");
+          }
         },
-        (clientOrderId) => submitOrder({ account, ...fields, clientOrderId }),
+        (clientOrderId) => submitOrder({ ...fields, account, clientOrderId }),
         ownedIntent(account, opts),
       );
       if (!TERMINAL.has(res.status)) {
@@ -269,11 +254,12 @@ export function useOrders(account: string) {
           status: res.status,
         });
         publish();
+        triggerRefetch(); // only server-confirmed terms are editable
       }
       wallet.refreshBalances().catch(() => {});
       return res;
     },
-    [account, publish]
+    [account, publish, triggerRefetch]
   );
 
   // Unresolved order intents in this browser, kept current across tabs.
@@ -313,8 +299,12 @@ export function useOrders(account: string) {
         const { kind: _kind, account: _account, ...p } = fp;
         return place(p as Omit<SubmitOrderParams, "account">, { retry: true, expectedId: i.id });
       }
+      const source = fp.source as OpenOrder | undefined;
+      if (!source || source.id !== fp.cancelled) {
+        throw new Error("The original edit terms are unavailable. Review open orders before continuing.");
+      }
       return modify(
-        { id: String(fp.cancelled), symbol: String(fp.symbol), market: String(fp.market), side: fp.side as OpenOrder["side"] },
+        source,
         { price: fp.price as string | undefined, qty: String(fp.qty) },
         { retry: true, expectedId: i.id },
       );

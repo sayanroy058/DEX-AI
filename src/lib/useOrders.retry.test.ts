@@ -1,12 +1,17 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useOrders } from "./useOrders";
+import { useOrders, type OpenOrder } from "./useOrders";
+import { canEditOrder, remainingQuantity, replacementFields } from "./orderEdit";
 import { listUnresolvedIntents } from "./orderIntent";
 
-const mock = vi.hoisted(() => ({ submit: vi.fn(), owner: "alice", session: "alice" }));
+const mock = vi.hoisted(() => ({ submit: vi.fn(), cancel: vi.fn(), orders: vi.fn(), owner: "alice", session: "alice" }));
 vi.mock("./apiClient", async (load) => ({
   ...await load<typeof import("./apiClient")>(), submitOrder: mock.submit,
-  getOrders: async () => ({ orders: [] }),
+  getOrders: mock.orders, cancelOrder: mock.cancel,
+  getMarkets: async () => [{
+    symbol: "BTC-BI2XUSD", market: "FUTURES", tickSize: "0.25", lotSize: "0.001",
+    enabledOrderTypes: ["LIMIT", "STOP", "POST_ONLY"], maxPrice: "10000", minNotional: "1", maxQuantity: "100",
+  }],
 }));
 vi.mock("./useWallet", () => ({ wallet: {
   refreshBalances: async () => {}, get: () => ({ connected: true, userId: mock.owner }),
@@ -57,5 +62,65 @@ describe("authenticated order recovery", () => {
     await expect(result.current.retryUnresolved({ ...intent, id: "wrong-id" })).rejects.toThrow(/changed/);
     expect(mock.submit).toHaveBeenCalledTimes(1);
     expect(listUnresolvedIntents()[0].id).toBe(intent.id);
+  });
+});
+
+const source: OpenOrder = {
+  id: "original", side: "SELL", type: "LIMIT", price: "100", symbol: "BTC-BI2XUSD",
+  market: "FUTURES", filled: "1.125", qty: "3.25", status: "PARTIALLY_FILLED",
+  leverage: 7, marginMode: "CROSS", reduceOnly: true, hasProtection: false,
+};
+const edit = { price: "100.25", qty: "2.125" };
+
+describe("edit the confirmed remaining order", () => {
+  beforeEach(() => {
+    mock.orders.mockReset().mockResolvedValue({ orders: [source] });
+    mock.cancel.mockReset().mockResolvedValue({ orderId: source.id, status: "CANCELLED", filled: source.filled });
+  });
+
+  it("preserves fractional remainder, type and risk terms after a lost replacement response", async () => {
+    expect(remainingQuantity(source)).toBe("2.125");
+    expect(remainingQuantity({ qty: "0.3", filled: "0.2" })).toBe("0.1");
+    const { result } = renderHook(() => useOrders("alice"));
+    await act(async () => { await expect(result.current.modify(source, edit)).rejects.toThrow("lost response"); });
+    expect(mock.submit.mock.calls[0][0]).toMatchObject({
+      type: "LIMIT", reduceOnly: true, marginMode: "CROSS", leverage: 7, qty: "2.125", price: "100.25",
+    });
+    const [intent] = listUnresolvedIntents();
+    await act(async () => { await result.current.retryUnresolved(intent); });
+    expect(mock.cancel).toHaveBeenCalledTimes(1);
+    expect(mock.submit.mock.calls[1][0]).toEqual(mock.submit.mock.calls[0][0]);
+    expect(listUnresolvedIntents()).toHaveLength(0);
+  });
+
+  it("refuses incomplete or protected terms, empty, too large and off-tick edits before cancelling", async () => {
+    const { result } = renderHook(() => useOrders("alice"));
+    expect(canEditOrder({ ...source, groupId: "protection" })).toBe(false);
+    expect(canEditOrder({ ...source, hasProtection: true })).toBe(false);
+    expect(canEditOrder({ ...source, leverage: undefined })).toBe(false);
+    expect(canEditOrder({ ...source, type: undefined })).toBe(false);
+    for (const invalid of [{ ...edit, qty: "3.25" }, { ...edit, price: "" }, { ...edit, price: "99.01" }]) {
+      await expect(result.current.modify(source, invalid)).rejects.toThrow();
+    }
+    expect(mock.cancel).not.toHaveBeenCalled();
+    expect(mock.submit).not.toHaveBeenCalled();
+  });
+
+  it("keeps a post-only order passive, and keeps the trigger on a standalone stop-limit", () => {
+    expect(replacementFields({ ...source, type: "POST_ONLY" }, edit).type).toBe("POST_ONLY");
+    expect(replacementFields({ ...source, type: "STOP", stopPrice: "102" }, edit))
+      .toMatchObject({ type: "STOP", stopPrice: "102", price: "100.25" });
+  });
+
+  it("stops before cancellation on stale terms and never sends a replacement after a racing fill", async () => {
+    const { result } = renderHook(() => useOrders("alice"));
+    mock.orders.mockResolvedValueOnce({ orders: [{ ...source, filled: "2" }] });
+    await expect(result.current.modify(source, edit)).rejects.toThrow(/order changed/);
+    expect(mock.cancel).not.toHaveBeenCalled();
+    mock.cancel.mockResolvedValueOnce({ orderId: source.id, status: "CANCELLED", filled: "2" });
+    await act(async () => { await expect(result.current.modify(source, edit)).rejects.toThrow(/no replacement/); });
+    expect(mock.cancel).toHaveBeenCalledTimes(1);
+    expect(mock.submit).not.toHaveBeenCalled();
+    expect(listUnresolvedIntents()).toHaveLength(0);
   });
 });

@@ -8,7 +8,8 @@ import { Bot, Sparkles, X, Pencil, Check } from "lucide-react";
 import { getPositions, getOrderHistory, getFills, getFundingHistory, getPnlHistory, FuturesPositionDTO, OptionsPositionDTO, OrderHistoryDTO, FillDTO, RealizedPnlDTO } from "@/lib/apiClient";
 import { frontendSymbolFor } from "@/lib/backendMarkets";
 import { useFuturesTickers } from "@/lib/useFuturesTickers";
-import { useOrders } from "@/lib/useOrders";
+import { useOrders, type OpenOrder } from "@/lib/useOrders";
+import { canEditOrder, remainingQuantity } from "@/lib/orderEdit";
 import { wsClient, WSEvent } from "@/lib/wsClient";
 import { getMyBots, Bot as BotDTO } from "@/lib/botsApi";
 import { toast } from "sonner";
@@ -169,18 +170,19 @@ export function PositionsPanel({
     }
   };
 
-  const startEdit = (o: { id: string; price?: string; qty: string }) => {
+  const startEdit = (o: OpenOrder) => {
+    if (!canEditOrder(o)) return;
     setEditingOrderId(o.id);
     setEditPrice(o.price ?? "");
-    setEditQty(o.qty);
+    setEditQty(remainingQuantity(o));
   };
 
   const cancelEdit = () => setEditingOrderId(null);
 
-  const commitEdit = async (o: { id: string; symbol: string; market: string; side: "BUY" | "SELL"; price?: string; qty: string }) => {
+  const commitEdit = async (o: OpenOrder) => {
     setSavingEdit(true);
     try {
-      await orders.modify(o, { price: editPrice || undefined, qty: editQty });
+      await orders.modify(o, { price: editPrice.trim(), qty: editQty.trim() });
       toast.success("Order modified");
       setEditingOrderId(null);
     } catch (err) {
@@ -584,12 +586,12 @@ export function PositionsPanel({
                     {editingOrderId === o.id ? (
                       <>
                         <td className="text-right">
-                          <input value={editQty} onChange={(e) => setEditQty(e.target.value)}
+                          <input aria-label="Remaining order quantity" value={editQty} onChange={(e) => setEditQty(e.target.value)}
                             className="w-16 bg-muted/40 rounded px-1 text-right font-mono text-[11px]" />
                         </td>
                         <td className="text-right">
                           {o.price ? (
-                            <input value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
+                            <input aria-label="Replacement limit price" value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
                               className="w-20 bg-muted/40 rounded px-1 text-right font-mono text-[11px]" />
                           ) : (
                             <span className="text-muted-foreground">MKT</span>
@@ -614,9 +616,9 @@ export function PositionsPanel({
                         </>
                       ) : (
                         <>
-                          {o.price && (
+                          {canEditOrder(o) && (
                             <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-primary"
-                              title="Modify order (cancels and resubmits with your changes)"
+                              title="Edit remaining quantity or limit price (cancels and replaces)"
                               onClick={() => startEdit(o)}><Pencil className="h-3 w-3" /></Button>
                           )}
                           <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-sell"
@@ -720,14 +722,16 @@ export function PositionsPanel({
                 </tr>
               </thead>
               <tbody>
-                {orderHistory.map((h) => (
+                {orderHistory.map((h) => {
+                  const live = openOrders.find((o) => o.id === h.id);
+                  return (
                   <tr key={h.id} className="border-b border-border/30 hover:bg-muted/20">
                     <td className="px-3 py-2">{new Date(h.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
                     <td className="font-sans font-semibold">{h.symbol}</td>
                     <td className={h.side === "BUY" ? "text-buy" : "text-sell"}>{h.side}</td>
                     <td className="text-right">
                       {editingOrderId === h.id ? (
-                        <input value={editQty} onChange={(e) => setEditQty(e.target.value)}
+                        <input aria-label="Remaining order quantity" value={editQty} onChange={(e) => setEditQty(e.target.value)}
                           className="w-16 bg-muted/40 rounded px-1 text-right font-mono text-[11px]" />
                       ) : (
                         <>{h.filled}/{h.quantity}</>
@@ -736,7 +740,7 @@ export function PositionsPanel({
                     <td className="text-right">
                       {editingOrderId === h.id ? (
                         parseFloat(h.price) > 0 ? (
-                          <input value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
+                          <input aria-label="Replacement limit price" value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
                             className="w-20 bg-muted/40 rounded px-1 text-right font-mono text-[11px]" />
                         ) : (
                           <span className="text-muted-foreground">MKT</span>
@@ -749,11 +753,11 @@ export function PositionsPanel({
                     <td className="text-right text-muted-foreground">{h.status}</td>
                     <td className="text-left text-muted-foreground truncate max-w-[220px]" title={h.rejectReason}>{h.rejectReason ?? "—"}</td>
                     <td className="text-right pr-3 flex items-center justify-end gap-1">
-                      {h.status === "OPEN" && (
+                      {live && (
                         editingOrderId === h.id ? (
                           <>
                             <Button size="icon" variant="ghost" disabled={savingEdit} className="h-6 w-6 text-muted-foreground hover:text-buy"
-                              onClick={() => commitEdit({ id: h.id, symbol: h.symbol, market: h.market, side: h.side, price: parseFloat(h.price) > 0 ? h.price : undefined, qty: h.quantity })}>
+                              onClick={() => commitEdit(live)}>
                               <Check className="h-3 w-3" />
                             </Button>
                             <Button size="icon" variant="ghost" disabled={savingEdit} className="h-6 w-6 text-muted-foreground hover:text-sell"
@@ -761,10 +765,10 @@ export function PositionsPanel({
                           </>
                         ) : (
                           <>
-                            {parseFloat(h.price) > 0 && (
+                            {canEditOrder(live) && (
                               <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-primary"
-                                title="Modify order (cancels and resubmits with your changes)"
-                                onClick={() => startEdit({ id: h.id, price: h.price, qty: h.quantity })}>
+                                title="Edit remaining quantity or limit price (cancels and replaces)"
+                                onClick={() => startEdit(live)}>
                                 <Pencil className="h-3 w-3" />
                               </Button>
                             )}
@@ -777,7 +781,8 @@ export function PositionsPanel({
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}

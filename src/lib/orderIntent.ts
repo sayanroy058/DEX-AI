@@ -98,6 +98,9 @@ export class IntentBusyError extends Error {
   }
 }
 
+/** The original was cancelled, but a fill changed its remainder. */
+export class CancelledWithoutReplacement extends Error {}
+
 /** Thrown before sending when the intent cannot be durably recorded. Fail closed. */
 export class IntentStorageError extends Error {
   constructor(message: string) {
@@ -445,7 +448,7 @@ export async function cancelAndReplace<T>(
     try {
       await cancel();
     } catch (err) {
-      if (err instanceof ApiError && err.code === ERR_NOT_OPEN) removeEntry(cancelKey);
+      if (err instanceof CancelledWithoutReplacement || (err instanceof ApiError && err.code === ERR_NOT_OPEN)) removeEntry(cancelKey);
       else settleFailure(cancelKey, base, err, own !== undefined);
       throw err;
     }

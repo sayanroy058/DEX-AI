@@ -376,6 +376,14 @@ export type PositionsResponse = {
 };
 
 export type OpenOrderDTO = {
+  // Absent on older servers and optimistic rows: never infer these terms
+  // from the history projection, price, or the current ticket.
+  type?: SubmitOrderParams["type"];
+  stopPrice?: string;
+  reduceOnly?: boolean;
+  leverage?: number;
+  marginMode?: SubmitOrderParams["marginMode"];
+  hasProtection?: boolean;
   id: string;
   symbol: string;
   market: string;
