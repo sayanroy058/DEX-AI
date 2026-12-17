@@ -141,11 +141,12 @@ async function doFetch<T>(baseURL: string, path: string, opts?: RequestInit, inc
 async function req<T>(path: string, opts?: RequestInit, attempts = 3): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
+    opts?.signal?.throwIfAborted();
     try {
       return await doFetch<T>(ENGINE_API_URL, path, opts);
     } catch (e) {
       lastErr = e;
-      if (!(e instanceof ApiError)) throw e;
+      if (opts?.signal?.aborted || !(e instanceof ApiError)) throw e;
       const isLast = i === attempts - 1;
       if (e.isRateLimited) {
         if (isLast) throw e;

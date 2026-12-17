@@ -8,7 +8,7 @@ vi.mock("./apiClient", () => ({ getDepth: vi.fn(), getTrades: vi.fn() }));
 vi.mock("./wsClient", () => ({ wsClient: { subscribe: vi.fn(), wantStreams: vi.fn() } }));
 
 const listeners = new Set<(evt: WSEvent) => void>();
-const depth = (price: string) => ({ bids: [{ price, size: "1", total: price }], asks: [] });
+const depth = (price: string) => ({ symbol: "BTC", market: "SPOT", bids: [{ price, size: "1", total: price }], asks: [] });
 const frame = (symbol: string, market: string): WSEvent => ({ symbol, market, type: "ORDER_OPEN", sequenceNumber: 1 });
 function emit(evt: WSEvent) {
   listeners.forEach((listen) => listen(evt));
@@ -77,7 +77,7 @@ describe("instrument-scoped market data", () => {
   it("drops previous recent trades on switch and keeps a stream fill during the current fetch", async () => {
     const pending = deferred<Awaited<ReturnType<typeof getTrades>>>();
     vi.mocked(getTrades)
-      .mockResolvedValueOnce({ trades: [{ id: "old", price: "10", quantity: "1", side: "BUY", timestamp: 1 }] })
+      .mockResolvedValueOnce({ symbol: "BTC", market: "SPOT", trades: [{ id: "old", symbol: "BTC", market: "SPOT", price: "10", quantity: "1", side: "BUY", timestamp: 1 }] })
       .mockReturnValueOnce(pending.promise);
     const { result, rerender } = renderHook(({ symbol }) => useRecentTrades(symbol, "SPOT"), { initialProps: { symbol: "BTC" } });
     await waitFor(() => expect(result.current[0]?.id).toBe("old"));
@@ -88,7 +88,7 @@ describe("instrument-scoped market data", () => {
         id: "next", symbol: "ETH", market: "SPOT", price: "5", quantity: "1", makerSide: "SELL", executedAt: "2026-01-01T00:00:00Z",
       } });
     });
-    await act(async () => { pending.resolve({ trades: [] }); });
+    await act(async () => { pending.resolve({ symbol: "ETH", market: "SPOT", trades: [] }); });
     expect(result.current.map((trade) => trade.id)).toEqual(["next"]);
   });
 });
