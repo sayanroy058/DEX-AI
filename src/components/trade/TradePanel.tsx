@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import { backendMarketFor, backendOptionsMarketFor, optionInstrumentSymbol, registeredTradeSymbolFor } from "@/lib/backendMarkets";
 import { useOrders } from "@/lib/useOrders";
 import { getOptionChain, OptionChainEntry, SubmitOrderParams } from "@/lib/apiClient";
-import { protectionTargetError } from "@/lib/attachedOrderIntent";
+import { protectionFeedback, protectionTargetError } from "@/lib/attachedOrderIntent";
 import { useWallet } from "@/lib/useWallet";
 import { useMarketMetadata } from "@/lib/useMarketMetadata";
 import { useIndexPrice } from "@/lib/useIndexPrice";
@@ -552,17 +552,17 @@ export function TradePanel({
       // only sets takeProfitId/stopLossId for legs that actually activated,
       // so an enabled-but-missing id here means silent, unprotected
       // exposure the success toast above would otherwise hide entirely.
-      if (hasTpsl) {
-        const missing: string[] = [];
-        if (tpEnabled && !res.takeProfitId) missing.push("Take Profit");
-        if (slEnabled && !res.stopLossId) missing.push("Stop Loss");
-        if (missing.length > 0) {
-          toast.warning(`${missing.join(" and ")} not attached`, {
-            description: Number(res.filled) > 0
-              ? "The entry recorded a fill, but these protective legs are not active. Check your open orders."
-              : "The entry recorded no fill. These protective legs are not active.",
-          });
-        }
+      const protection = protectionFeedback(res, tpEnabled, slEnabled);
+      if (protection.pending) {
+        toast.info("Protection is waiting for an entry fill", {
+          description: "No protective exit is active until the entry fills.",
+        });
+      } else if (protection.missing.length > 0) {
+        toast.warning(`${protection.missing.join(" and ")} not attached`, {
+          description: Number(res.filled) > 0
+            ? "The entry recorded a fill, but these protective legs are not active. Check your open orders."
+            : "The entry recorded no fill. These protective legs are not active.",
+        });
       }
     } catch (err) {
       toast.error("Order failed", { description: err instanceof Error ? err.message : String(err) });

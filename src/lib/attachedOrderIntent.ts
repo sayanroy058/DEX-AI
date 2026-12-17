@@ -1,4 +1,4 @@
-import { submitAttachedOrder, type SubmitOrderParams } from "./apiClient";
+import { submitAttachedOrder, type OrderResponse, type SubmitOrderParams } from "./apiClient";
 import { submitWithIntent, type IntentOptions } from "./orderIntent";
 
 export type AttachedOrderParams = Omit<SubmitOrderParams, "account" | "clientOrderId">;
@@ -41,4 +41,15 @@ export function protectionTargetError(side: "buy" | "sell", reference: number, t
     }
   }
   return "";
+}
+
+export function protectionFeedback(result: OrderResponse, tp: boolean, sl: boolean) {
+  if (!tp && !sl) return { pending: false, missing: [] };
+  if (result.protectionPending && Number(result.filled) === 0) {
+    return { pending: true, missing: [] };
+  }
+  const missing = [];
+  if (tp && !result.takeProfitId) missing.push("Take Profit");
+  if (sl && !result.stopLossId) missing.push("Stop Loss");
+  return { pending: false, missing };
 }

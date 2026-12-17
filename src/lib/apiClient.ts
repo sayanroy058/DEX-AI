@@ -78,6 +78,7 @@ export type OrderResponse = {
   groupId?: string;
   takeProfitId?: string;
   stopLossId?: string;
+  protectionPending?: boolean;
 };
 
 export type BalanceResponse = {
