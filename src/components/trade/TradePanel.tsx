@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Slider } from "@/components/ui/slider";
 import { CrossLiquidationPreview } from "./CrossLiquidationPreview";
 import { Button } from "@/components/ui/button";
@@ -113,16 +113,18 @@ function TradeTicket({
   const sizeInputRef = useRef<HTMLInputElement>(null);
   const [orderType, setOrderType] = useState<OrderType>("limit");
   const isSpotMarketBuy = isSpotBuy && orderType === "market";
+  const [spotMarketBuyMode, setSpotMarketBuyMode] = useState<"budget" | "fixed">("budget");
+  const isSpotBudgetBuy = isSpotMarketBuy && spotMarketBuyMode === "budget";
   const [marginMode, setMarginMode] = useState<MarginMode>("isolated");
   const [leverage, setLeverage] = useState(10);
   const [reduceOnly, setReduceOnly] = useState(false);
-  // Fixed default cap sent with market orders; no longer user-editable.
+  // Legacy market-order cap. Not used for quote-budget Spot market buys.
   const slippageBps = "50";
   const spotFees = useSpotFeeQuote(mode === "spot" && walletState.connected ? walletState.userId : undefined);
   const feeRate = mode === "spot" ? spotFees.rates?.taker ?? 0
     : isOptions ? optionsTakerFeePct / 100 : Number(marketMetadata?.takerFeePct ?? 0) / 100;
-  // Reserve the larger of maker/taker fees. A market buy additionally
-  // needs enough for the price cap, not only the last trade.
+  // Reserve the larger of maker/taker fees for limit orders. The engine
+  // quotes and enforces the total budget for Spot market buys.
   const holdRate = Math.max(feeRate, mode === "spot" ? spotFees.rates?.maker ?? 0 : Number(marketMetadata?.makerFeePct ?? 0) / 100);
   const capFactor = orderType === "market" && side === "buy" ? 1 + Number(slippageBps) / 10000 : 1;
   const maxSpendable = isSpotBuy ? (isSpotMarketBuy ? BALANCE : spotFees.rates ? BALANCE / (1 + holdRate) : 0)
@@ -134,10 +136,15 @@ function TradeTicket({
   const [sizePct, setSizePct] = useState(25);
   const [sizeIsManual, setSizeIsManual] = useState(false);
   const sizeDecimals = isSpotMarketBuy ? 6 : isSpotSell ? 8 : 2;
+  const availableRaw = Math.round(BALANCE * 1e6);
+  const percentBudget = useCallback((percent: number) => Math.floor(availableRaw * percent / 100), [availableRaw]);
+  const formatPercentSize = useCallback((percent: number) => isSpotMarketBuy
+    ? (Math.max(0, percentBudget(percent)) / 1e6).toFixed(6)
+    : (maxSpendable * (percent / 100)).toFixed(sizeDecimals), [isSpotMarketBuy, maxSpendable, percentBudget, sizeDecimals]);
   const [sizeInput, setSizeInput] = useState((maxSpendable * 0.25).toFixed(2));
   useEffect(() => {
-    if (!sizeIsManual) setSizeInput((maxSpendable * (sizePct / 100)).toFixed(sizeDecimals));
-  }, [maxSpendable, sizeDecimals, sizePct, sizeIsManual]);
+    if (!sizeIsManual) setSizeInput(formatPercentSize(sizePct));
+  }, [formatPercentSize, sizePct, sizeIsManual]);
   useEffect(() => {
     if (!sizeIsManual) return;
     const amount = Number(sizeInput);
@@ -267,13 +274,19 @@ function TradeTicket({
   const limitEntry = Number(limitPrice);
   // A Spot market-buy input is a quote-currency spend ceiling including fees.
   // Preserve all six wallet digits at 100%, rather than rounding to cents.
-  const availableRaw = Math.round(BALANCE * 1e6);
-  const budgetRaw = sizeIsManual ? Math.floor(spendAmount * 1e6) : Math.floor(availableRaw * sizePct / 100);
+  // Split custom input as decimal text so e.g. 1.000001 never loses one
+  // wallet unit due to floating-point multiplication. Extra digits round down.
+  const [whole = "", fraction = ""] = sizeInput.split(".");
+  const customRaw = Number(whole) * 1e6 + Number(fraction.slice(0, 6).padEnd(6, "0"));
+  const budgetRaw = sizeIsManual ? Math.min(customRaw, availableRaw) : percentBudget(sizePct);
+  const spotBudget = Number.isSafeInteger(budgetRaw) ? (Math.max(0, budgetRaw) / 1e6).toFixed(6) : "0.000000";
   const spotBuy = useSpotBuyQuote(
     isSpotMarketBuy && spotFees.rates && walletState.connected ? walletState.userId : undefined,
-    backendMarket?.symbol ?? "", (Math.max(0, budgetRaw) / 1e6).toFixed(6), slippageBps,
+    backendMarket?.symbol ?? "", spotBudget, spotFees.rates?.taker.toString(), isSpotBudgetBuy ? undefined : slippageBps,
   );
   const spotOrderQuote = isSpotMarketBuy ? spotBuy.quote : undefined;
+  const latestSpotBuy = useRef(spotBuy);
+  latestSpotBuy.current = spotBuy;
   const requestedPrice = isSpotMarketBuy ? Number(spotOrderQuote?.bestAsk ?? 0) : orderType === "limit" ? limitEntry : price;
   const sizingPrice = isPositivePrice(requestedPrice) ? requestedPrice : 0;
   const sizeUsd = isSpotSell ? spendAmount * sizingPrice : spendAmount;
@@ -285,7 +298,8 @@ function TradeTicket({
   const units = quantityStep > 0 ? rawPositionSize / quantityStep : 0;
   const positionSize = isSpotMarketBuy ? Number(spotOrderQuote?.qty ?? 0)
     : Number((Math.floor(units + Number.EPSILON * units) * quantityStep).toFixed(quantityDecimals));
-  // Quote, fee, margin and submission share the exact lot-rounded quantity.
+  // The budget quote estimates fills from live asks. The engine derives
+  // the actual quantity again when the order is matched.
   const orderValue = isSpotMarketBuy ? Number(spotOrderQuote?.orderValue ?? 0) : positionSize * sizingPrice;
   const margin = orderValue / effLeverage;
   // Liquidation price matches the backend's MarginRatio < MMR trigger:
@@ -367,7 +381,7 @@ function TradeTicket({
   const slError = !slEnabled || !entryReference ? "" : slPct === null
     ? "Enter a valid stop-loss price."
     : slPct >= 0 ? `Stop loss must be ${side === "buy" ? "below" : "above"} the entry price.` : "";
-  const showRR = tpEnabled && slEnabled;
+  const showRR = !isSpotBudgetBuy && tpEnabled && slEnabled;
   const ratio = tpPct !== null && tpPct > 0 && slPct !== null && slPct < 0 ? tpPct / -slPct : NaN;
   const rr = Number.isFinite(ratio) ? `1 : ${ratio.toFixed(2)}` : "—";
 
@@ -513,6 +527,10 @@ function TradeTicket({
     }
 
     const hasTpsl = tpEnabled || slEnabled;
+    if (isSpotBudgetBuy && hasTpsl) {
+      toast.error("Clear the selected take profit or stop loss before placing a Spot budget buy.");
+      return;
+    }
     if (hasTpsl && ((isSpot && side === "sell") || (isFutures && reduceOnly))) {
       toast.error("Take profit and stop loss can only be attached to a position entry.");
       return;
@@ -544,6 +562,11 @@ function TradeTicket({
       }
     }
 
+    if (isSpotMarketBuy && (latestSpotBuy.current.key !== spotBuy.key || !latestSpotBuy.current.isFresh())) {
+      toast.error("Your Spot buy estimate changed or expired. Review it and submit again.");
+      return;
+    }
+
     try {
       const parentOrder: SubmitOrderParams = {
         symbol: backendMarket.symbol,
@@ -551,9 +574,10 @@ function TradeTicket({
         side: side === "buy" ? "BUY" : "SELL",
         type: engineOrderType,
         price: orderType === "market" ? undefined : requestedPrice.toFixed(tickDecimals),
-        qty: spotOrderQuote?.qty ?? positionSize.toFixed(quantityDecimals), account: "",
-        ...(spotOrderQuote ? { spotMaxPrice: spotOrderQuote.maxPrice, spotMaxSpend: spotOrderQuote.maxSpend } : {}),
-        ...(isMarketExecution && Number(slippageBps) >= 0 ? { slippageBps: Math.round(Number(slippageBps)) } : {}),
+        qty: isSpotBudgetBuy ? "0" : spotOrderQuote?.qty ?? positionSize.toFixed(quantityDecimals), account: "",
+        ...(isSpotBudgetBuy ? { spotQuoteBudget: spotBudget }
+          : spotOrderQuote ? { spotMaxPrice: spotOrderQuote.maxPrice, spotMaxSpend: spotOrderQuote.maxSpend } : {}),
+        ...(!isSpotBudgetBuy && isMarketExecution && Number(slippageBps) >= 0 ? { slippageBps: Math.round(Number(slippageBps)) } : {}),
         ...futuresParams,
       };
       const res = hasTpsl
@@ -631,7 +655,7 @@ function TradeTicket({
     const next = clamp(value, 0.004, 100);
     setSizeIsManual(false);
     setSizePct(next);
-    setSizeInput((maxSpendable * (next / 100)).toFixed(sizeDecimals));
+    setSizeInput(formatPercentSize(next));
   };
   const handleLeverageInputChange = (value: string) => {
     if (!isIsolatedMargin) return;
@@ -917,11 +941,27 @@ function TradeTicket({
           </div>
         )}
 
+        {isSpotMarketBuy && (
+          <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            Spot market buy mode
+            <select
+              aria-label="Spot market buy mode"
+              className="h-8 rounded-md bg-muted/30 border border-border px-2 text-foreground"
+              value={spotMarketBuyMode}
+              onChange={e => setSpotMarketBuyMode(e.target.value === "fixed" ? "fixed" : "budget")}
+            >
+              <option value="budget">Quote budget</option>
+              <option value="fixed">Fixed quantity (TP/SL available)</option>
+            </select>
+          </label>
+        )}
         <div>
           <div className="flex justify-between text-xs text-muted-foreground mb-1">
-            <span>{isSpotMarketBuy ? "Max spend" : "Size"}</span>
+            <span>{isSpotBudgetBuy ? "Max spend (incl. fees)" : "Size"}</span>
             <span className="font-mono">
-              {isOptions ? `${contracts.toFixed(2)} contracts` : `${spotOrderQuote?.qty ?? positionSize.toFixed(quantityDecimals)} ${baseAsset}`}
+              {isOptions ? `${contracts.toFixed(2)} contracts` : isSpotBudgetBuy
+                ? (spotOrderQuote ? `Est. quantity: ${spotOrderQuote.qty} ${baseAsset}` : "Est. quantity: —")
+                : `${spotOrderQuote?.qty ?? positionSize.toFixed(quantityDecimals)} ${baseAsset}`}
             </span>
           </div>
           <div className="flex gap-1 mb-1">
@@ -932,7 +972,7 @@ function TradeTicket({
               onBlur={handleSizeBlur}
               inputMode="decimal"
               className="h-8 flex-1 rounded-md bg-muted/30 border-border font-mono text-xs"
-              aria-label="Custom order size"
+              aria-label={isSpotBudgetBuy ? "Custom quote budget" : "Custom order size"}
             />
             <div
               className="flex h-8 items-center rounded-md border border-border bg-muted/30 px-3 text-xs font-semibold text-foreground"
@@ -958,10 +998,22 @@ function TradeTicket({
               Custom
             </button>
           </div>
+          {isSpotBudgetBuy && <p className="mt-1 text-[11px] text-muted-foreground">There is no price cap. Actual quantity may change with price and liquidity. Unspent funds remain available.</p>}
+          {isSpotMarketBuy && !isSpotBudgetBuy && <p className="mt-1 text-[11px] text-muted-foreground">Submits the shown quantity with price protection. Your order may fill in part or not at all.</p>}
           <div className="mt-1 text-[11px] text-muted-foreground">Min. notional {marketMetadata?.minNotional ?? "—"}</div>
         </div>
 
-        {!isOptions && !isSpotSell && (
+        {isSpotBudgetBuy && (
+          <div className="text-[11px] text-muted-foreground">
+            Select Fixed quantity to attach take profit or stop loss.
+            {(tpEnabled || slEnabled) && (
+              <button type="button" className="ml-1 underline" onClick={() => { setTpEnabled(false); setSlEnabled(false); }}>
+                Clear selected TP/SL
+              </button>
+            )}
+          </div>
+        )}
+        {!isOptions && !isSpotSell && !isSpotBudgetBuy && (
           <div className="space-y-1.5 pt-1.5 border-t border-border/50">
             <span className="text-xs font-semibold">TP/SL (optional)</span>
             <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_minmax(88px,auto)] items-center gap-1.5">
@@ -1052,7 +1104,7 @@ function TradeTicket({
           </div>
         ) : (
           <div className="glass-strong rounded-lg border border-border/50 px-3 py-1.5 space-y-0.5">
-            <Row label="Order value" value={orderValueLabel} />
+            <Row label={isSpotBudgetBuy ? "Est. order value" : "Order value"} value={orderValueLabel} />
             {isFutures && <Row label="Margin" value={`$${margin.toFixed(2)}`} />}
             {isFutures && (isIsolatedMargin ? (
               <Row
@@ -1093,7 +1145,7 @@ function TradeTicket({
         )}
 
         {isSpotMarketBuy && spotBuy.error && <div className="text-xs text-muted-foreground" role="status">{spotBuy.error}</div>}
-        <Button onClick={() => void handleSubmit()} disabled={isSpot && walletState.connected && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote))}
+        <Button onClick={() => void handleSubmit()} disabled={isSpot && walletState.connected && (!spotFees.rates || ((isSpotMarketBuy && !spotOrderQuote) || (isSpotBudgetBuy && (tpEnabled || slEnabled))))}
           className={cn(
             "w-full h-8 rounded-lg font-bold text-sm mt-auto",
             side === "buy"

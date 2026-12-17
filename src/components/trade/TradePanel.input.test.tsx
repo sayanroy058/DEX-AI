@@ -17,7 +17,7 @@ beforeEach(() => {
   feeFixture.available = 1000;
   getSpotBuyQuote.mockReset();
   getSpotBuyQuote.mockImplementation(async (_symbol: string, maxSpend: string) => ({
-    accountId: "spot-user", bestAsk: "100", maxPrice: "100.5", maxSpend,
+    mode: "budget", accountId: "spot-user", bestAsk: "100", maxSpend,
     qty: "0.993", orderValue: "99.3", fee: "0.1986", reserved: "99.89608",
   }));
   getSpotFeeQuote.mockReset();
@@ -59,24 +59,75 @@ describe("trade order inputs", () => {
     feeFixture.rate = "0";
   });
 
-  it("uses the engine’s exact 100% quote and never submits the higher mark-based size", async () => {
+  it("uses the exact 100% budget and only displays the estimated quantity", async () => {
     feeFixture.available = 1299.424366;
     getSpotFeeQuote.mockResolvedValue({ accountId: "spot-user", makerRate: "0", takerRate: "0.0015" });
     getSpotBuyQuote.mockImplementation(async (_symbol: string, maxSpend: string) => ({
-      accountId: "spot-user", bestAsk: "22.29", maxPrice: "22.4", maxSpend, qty: "57.92313",
+      mode: "budget", accountId: "spot-user", bestAsk: "22.29", maxSpend, qty: "57.92313",
       orderValue: "1291.106567", fee: "1.936659", reserved: "1299.424329",
     }));
     const place = vi.fn().mockResolvedValue({ orderId: "spot-buy", status: "FILLED", filled: "57.92313" });
     render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={22.26} mode="spot" orders={{ place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
     fireEvent.click(screen.getByRole("button", { name: "100%" }));
-    await waitFor(() => expect(screen.getByText("57.92313 BI2X")).toBeInTheDocument());
-    expect(getSpotBuyQuote).toHaveBeenCalledWith("BI2X-BI2XUSD", "1299.424366", "50", expect.any(AbortSignal));
+    await waitFor(() => expect(screen.getByText("Est. quantity: 57.92313 BI2X")).toBeInTheDocument());
+    expect(getSpotBuyQuote).toHaveBeenCalledWith("BI2X-BI2XUSD", "1299.424366", "budget", expect.any(AbortSignal));
     expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$1.9367");
     fireEvent.click(screen.getByRole("button", { name: "Buy BI2X" }));
     await waitFor(() => expect(place).toHaveBeenCalledWith(expect.objectContaining({
-      side: "BUY", qty: "57.92313", spotMaxPrice: "22.4", spotMaxSpend: "1299.424366", slippageBps: 50,
+      side: "BUY", qty: "0", spotQuoteBudget: "1299.424366",
     })));
+    expect(place.mock.calls[0][0]).not.toHaveProperty("spotMaxPrice");
+    expect(place.mock.calls[0][0]).not.toHaveProperty("spotMaxSpend");
+    expect(place.mock.calls[0][0]).not.toHaveProperty("slippageBps");
+    expect(screen.getByText("Max spend (incl. fees)")).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Custom quote budget" })).toHaveValue("1299.424366");
+  });
+
+  it("keeps a custom six-decimal budget intact and rejects a legacy quote", async () => {
+    getSpotBuyQuote.mockImplementation(async (_symbol: string, maxSpend: string) => ({
+      accountId: "spot-user", bestAsk: "1", maxSpend, qty: "1",
+      orderValue: "1", fee: "0", reserved: "1",
+    }));
+    const place = vi.fn();
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={1} mode="spot" orders={{ place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    fireEvent.change(screen.getByRole("textbox", { name: "Custom quote budget" }), { target: { value: "1.000001" } });
+    await waitFor(() => expect(getSpotBuyQuote).toHaveBeenCalledWith("BI2X-BI2XUSD", "1.000001", "budget", expect.any(AbortSignal)));
+    await screen.findByText("Spot budget buys are unavailable. Please try again shortly.");
+    expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeDisabled();
+    expect(place).not.toHaveBeenCalled();
+  });
+
+  it("does not silently bypass limit TP/SL selections when switching to a budget buy", async () => {
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Enable take profit" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    await screen.findByText("Est. quantity: 0.993 BI2X");
+    expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selected TP/SL" }));
+    expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeEnabled();
+  });
+
+  it("keeps fixed-quantity market buys and attached protection available by deliberate choice", async () => {
+    getSpotBuyQuote.mockImplementation(async (_symbol: string, maxSpend: string) => ({
+      accountId: "spot-user", bestAsk: "100", maxPrice: "100.5", maxSpend,
+      qty: "0.993", orderValue: "99.3", fee: "0.1986", reserved: "99.89608",
+    }));
+    const placeAttached = vi.fn().mockResolvedValue({ orderId: "legacy-buy", status: "FILLED", filled: "0.993", takeProfitId: "tp" });
+    render(<TooltipProvider><TradePanel symbol="BI2X-BI2XUSD" price={100} mode="spot" orders={{ placeAttached } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>);
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    expect(screen.getByRole("combobox", { name: "Spot market buy mode" })).toHaveValue("budget");
+    fireEvent.change(screen.getByRole("combobox", { name: "Spot market buy mode" }), { target: { value: "fixed" } });
+    await screen.findByText("0.993 BI2X");
+    expect(getSpotBuyQuote).toHaveBeenCalledWith("BI2X-BI2XUSD", "250.000000", { slippageBps: "50" }, expect.any(AbortSignal));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Enable take profit" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Take profit price" }), { target: { value: "110" } });
+    fireEvent.click(screen.getByRole("button", { name: "Buy BI2X" }));
+    await waitFor(() => expect(placeAttached).toHaveBeenCalledTimes(1));
+    expect(placeAttached.mock.calls[0][0]).toMatchObject({ qty: "0.993", spotMaxPrice: "100.5", spotMaxSpend: "250.000000", slippageBps: 50 });
+    expect(placeAttached.mock.calls[0][0]).not.toHaveProperty("spotQuoteBudget");
+    expect(placeAttached.mock.calls[0][1]).toMatchObject({ side: "SELL", type: "LIMIT", price: "110" });
   });
 
   it("renders real zero fees but blocks a quote for another account", async () => {

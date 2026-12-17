@@ -1,11 +1,11 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { useOrders } from "@/lib/useOrders";
 import { TradePanel } from "./TradePanel";
 
 vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({
-  connected: true, balancesByArea: { FUTURES: { available: 1000 } },
+  connected: true, userId: "sizing-user", balancesByArea: { FUTURES: { available: 1000 } },
   balances: [{ asset: "BI2XUSD", available: 1000 }, { asset: "BI2X", available: 10 }],
 }) }));
 vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: (symbol: string) => ({
@@ -16,6 +16,14 @@ vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: (symbol: string) 
   maxPrice: "100000", maxQuantity: "10000", enabledOrderTypes: ["LIMIT", "MARKET"],
 }) }));
 vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => null }));
+vi.mock("@/lib/apiClient", async original => ({
+  ...await original<typeof import("@/lib/apiClient")>(),
+  getSpotFeeQuote: async () => ({ accountId: "sizing-user", makerRate: "0.0015", takerRate: "0.001" }),
+  getSpotBuyQuote: async (_symbol: string, maxSpend: string) => ({
+    accountId: "sizing-user", maxSpend, bestAsk: "100", maxPrice: "100.5", qty: "9.935",
+    orderValue: "993.5", fee: "0.9935", reserved: "999.966452",
+  }),
+}));
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 const place = vi.fn().mockResolvedValue({ orderId: "fixture-id", status: "OPEN", filled: "0" });
@@ -30,19 +38,21 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 describe("executable order sizing", () => {
   beforeEach(() => place.mockClear());
 
-  it.each([0, 100])("sizes and submits at the typed limit even when the live quote is %s", (price) => {
+  it.each([0, 100])("sizes and submits at the typed limit even when the live quote is %s", async (price) => {
     render(ticket("BI2X-BI2XUSD", price));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Buy BI2X" })).toBeEnabled());
     enter("Custom order size", "123.45");
     enter("Order price", "200.25");
     expect(screen.getByText("0.616 BI2X")).toBeInTheDocument();
     expect(screen.getByText("Order value").parentElement).toHaveTextContent("$123.35");
-    expect(screen.getByText("Fee").parentElement).toHaveTextContent("$0.1234");
+    expect(screen.getByText("Est. fee").parentElement).toHaveTextContent("$0.1850");
     click("Buy BI2X");
-    expect(place).toHaveBeenCalledWith(expect.objectContaining({ price: "200.25", qty: "0.616", type: "LIMIT" }));
+    await waitFor(() => expect(place).toHaveBeenCalledWith(expect.objectContaining({ price: "200.25", qty: "0.616", type: "LIMIT" })));
   });
 
-  it("uses the entered limit for a Spot sell and refuses a blank or off-tick limit", () => {
+  it("uses the entered limit for a Spot sell and refuses a blank or off-tick limit", async () => {
     render(ticket("BI2X-BI2XUSD", 100, "sell"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sell BI2X" })).toBeEnabled());
     enter("Custom order size", "1.25");
     for (const price of ["", "200.01"]) {
       enter("Order price", price);
@@ -51,9 +61,9 @@ describe("executable order sizing", () => {
     expect(place).not.toHaveBeenCalled();
     enter("Order price", "200");
     expect(screen.getByText("Order value").parentElement).toHaveTextContent("$250");
-    expect(screen.getByText("Fee").parentElement).toHaveTextContent("$0.2500");
+    expect(screen.getByText("Est. fee").parentElement).toHaveTextContent("$0.3750");
     click("Sell BI2X");
-    expect(place).toHaveBeenCalledWith(expect.objectContaining({ price: "200.00", qty: "1.250000", side: "SELL" }));
+    await waitFor(() => expect(place).toHaveBeenCalledWith(expect.objectContaining({ price: "200.00", qty: "1.250000", side: "SELL" })));
   });
 
   it("keeps the same instrument draft but never carries a price or an exit into ETH", () => {
@@ -73,12 +83,16 @@ describe("executable order sizing", () => {
     expect(text("Order price")).toHaveValue("");
   });
 
-  it("leaves room for the full market slippage cap and higher configured fee at 100%", () => {
+  it("retains the guarded fixed-quantity market buy estimate at 100% when explicitly chosen", async () => {
     render(ticket());
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    fireEvent.change(screen.getByRole("combobox", { name: "Spot market buy mode" }), { target: { value: "fixed" } });
     click("100%");
+    await screen.findByText("9.935 BI2X");
     click("Buy BI2X");
-    expect(place).toHaveBeenCalledWith(expect.objectContaining({ type: "MARKET", slippageBps: 50 }));
+    await waitFor(() => expect(place).toHaveBeenCalledWith(expect.objectContaining({
+      type: "MARKET", slippageBps: 50, spotMaxPrice: "100.5", spotMaxSpend: "1000.000000",
+    })));
     const qty = Number(place.mock.calls[0][0].qty);
     expect(qty * 100.5 * 1.0015).toBeLessThanOrEqual(1000);
     expect((qty + 0.001) * 100.5 * 1.0015).toBeGreaterThan(1000);

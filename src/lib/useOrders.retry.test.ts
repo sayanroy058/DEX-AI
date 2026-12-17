@@ -1,5 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./apiClient";
 import { useOrders, type OpenOrder } from "./useOrders";
 import { canEditOrder, remainingQuantity, replacementFields } from "./orderEdit";
 import { listUnresolvedIntents } from "./orderIntent";
@@ -47,6 +48,24 @@ describe("authenticated order recovery", () => {
     expect(listUnresolvedIntents()).toHaveLength(0);
     await expect(result.current.retryUnresolved(intent)).rejects.toThrow(/resolved/);
     expect(mock.submit).toHaveBeenCalledTimes(2);
+  });
+
+  it("preserves the same exact Spot budget and ID through a lost reply and rollback", async () => {
+    mock.submit.mockReset().mockRejectedValueOnce(new Error("lost response"))
+      .mockRejectedValueOnce(new ApiError(503, "Spot budget unavailable", undefined, "spot_budget_unavailable"))
+      .mockResolvedValue(success);
+    const { result } = renderHook(() => useOrders("alice"));
+    const budget = { ...request, type: "MARKET", price: undefined, qty: "0", spotQuoteBudget: "1299.424366" } as const;
+    await act(async () => { await expect(result.current.place(budget)).rejects.toThrow("lost response"); });
+    const [pending] = listUnresolvedIntents();
+    await act(async () => { await expect(result.current.retryUnresolved(pending)).rejects.toThrow("Spot budget unavailable"); });
+    expect(listUnresolvedIntents()[0].id).toBe(pending.id);
+    await act(async () => { await result.current.retryUnresolved(pending); });
+    expect(mock.submit.mock.calls).toHaveLength(3);
+    expect(mock.submit.mock.calls[2][0]).toEqual(mock.submit.mock.calls[0][0]);
+    expect(mock.submit.mock.calls[1][0]).toEqual(mock.submit.mock.calls[0][0]);
+    expect(mock.submit.mock.calls[0][0]).toMatchObject({ account: "alice", clientOrderId: pending.id, qty: "0", spotQuoteBudget: "1299.424366" });
+    expect(listUnresolvedIntents()).toHaveLength(0);
   });
 
   it("refuses a different session, a different owner or a replaced queued ID", async () => {

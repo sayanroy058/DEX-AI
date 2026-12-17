@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { submitOrder } from "./apiClient";
+import { getSpotBuyQuote, submitAttachedOrder, submitOrder } from "./apiClient";
 
 // submitOrder posts the order JSON to Dex-Backend's authenticated gateway.
 // Account identity must not cross the browser boundary: the gateway derives it
@@ -79,6 +79,29 @@ describe("submitOrder gateway request", () => {
     const { body } = calledRequest();
     expect(body.type).toBe("MARKET");
     expect(body.slippageBps).toBe(50);
+  });
+
+  it("quotes authenticated Spot budgets without a slippage parameter", async () => {
+    await getSpotBuyQuote("BI2X-BI2XUSD", "1299.424366", "budget");
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const parsed = new URL(url);
+    expect(parsed.pathname).toBe("/trade/spot-buy-quote");
+    expect(Object.fromEntries(parsed.searchParams)).toEqual({ mode: "budget", symbol: "BI2X-BI2XUSD", maxSpend: "1299.424366" });
+    expect(init).toMatchObject({ credentials: "include", cache: "no-store" });
+  });
+
+  it("uses zero legacy quantity, includes budget, and rejects incompatible options", async () => {
+    const buy = { account: "acct-1", symbol: "BI2X-BI2XUSD", market: "SPOT", side: "BUY", type: "MARKET", qty: "0", spotQuoteBudget: "1299.424366" } as const;
+    expect(() => submitOrder({ ...buy, qty: "57.92313" })).toThrow(/fixed quantity/);
+    expect(() => submitOrder({ ...buy, slippageBps: 50 })).toThrow(/price terms/);
+    expect(() => submitOrder({ ...buy, spotMaxPrice: "22.40" })).toThrow(/price terms/);
+    expect(() => submitAttachedOrder(buy)).toThrow(/cannot be attached/);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await submitOrder(buy);
+    const { url, init, body } = calledRequest();
+    expect(url.pathname).toBe("/trade/order");
+    expect(init.credentials).toBe("include");
+    expect(body).toEqual({ symbol: buy.symbol, market: "SPOT", side: "BUY", type: "MARKET", qty: "0", spotQuoteBudget: "1299.424366" });
   });
 
   it("sends type=POST_ONLY unchanged (not silently downgraded client-side)", async () => {

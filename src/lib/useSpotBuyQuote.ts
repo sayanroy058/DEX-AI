@@ -4,8 +4,8 @@ import { getSpotBuyQuote, type SpotBuyQuote } from "./apiClient";
 const quoteMaxAge = 8000;
 const decimal = /^\d+(?:\.\d+)?$/;
 
-export function useSpotBuyQuote(account: string | undefined, symbol: string, maxSpend: string, slippageBps: string) {
-  const key = JSON.stringify([account, symbol, maxSpend, slippageBps]);
+export function useSpotBuyQuote(account: string | undefined, symbol: string, maxSpend: string, feeVersion: string | undefined, legacySlippageBps?: string) {
+  const key = JSON.stringify([account, symbol, maxSpend, feeVersion, legacySlippageBps]);
   const [state, setState] = useState<{ key: string; quote?: SpotBuyQuote; error?: string; quotedAt: number }>();
   useEffect(() => {
     if (!account || !symbol || Number(maxSpend) <= 0) return;
@@ -17,12 +17,19 @@ export function useSpotBuyQuote(account: string | undefined, symbol: string, max
       const cleanup = () => request.abort();
       controller.signal.addEventListener("abort", cleanup, { once: true });
       try {
-        const quote = await getSpotBuyQuote(symbol, maxSpend, slippageBps, request.signal);
+        const quote = await getSpotBuyQuote(symbol, maxSpend, legacySlippageBps === undefined ? "budget" : { slippageBps: legacySlippageBps }, request.signal);
         if (controller.signal.aborted) return;
-        const values = [quote.bestAsk, quote.maxPrice, quote.maxSpend, quote.qty, quote.orderValue, quote.fee, quote.reserved];
+        const values = [quote.bestAsk, quote.maxSpend, quote.qty, quote.orderValue, quote.fee, quote.reserved];
+        if (legacySlippageBps === undefined && quote.mode !== "budget") {
+          throw new Error("Spot budget buys are unavailable. Please try again shortly.");
+        }
+        if (legacySlippageBps !== undefined && (quote.mode === "budget" || typeof quote.maxPrice !== "string" ||
+          !decimal.test(quote.maxPrice) || !Number.isFinite(Number(quote.maxPrice)) || Number(quote.maxPrice) < Number(quote.bestAsk))) {
+          throw new Error("The fixed-quantity Spot buy quote could not be verified.");
+        }
         if (quote.accountId !== account || values.some(v => typeof v !== "string" || !decimal.test(v) || !Number.isFinite(Number(v))) ||
             Number(quote.maxSpend) !== Number(maxSpend) || Number(quote.qty) <= 0 ||
-            Number(quote.bestAsk) <= 0 || Number(quote.maxPrice) < Number(quote.bestAsk) ||
+            Number(quote.bestAsk) <= 0 || Number(quote.orderValue) <= 0 ||
             Number(quote.reserved) <= 0 || Number(quote.reserved) > Number(maxSpend)) {
           throw new Error("The Spot buy quote could not be verified.");
         }
@@ -40,10 +47,11 @@ export function useSpotBuyQuote(account: string | undefined, symbol: string, max
     }
     poll = setTimeout(refresh, 120);
     return () => { controller.abort(); clearTimeout(poll); };
-  }, [account, symbol, maxSpend, slippageBps, key]);
+  }, [account, symbol, maxSpend, feeVersion, legacySlippageBps, key]);
 
   const current = state?.key === key && Date.now() - state.quotedAt < quoteMaxAge ? state : undefined;
   return {
+    key,
     quote: current?.quote,
     error: current?.error,
     isFresh: () => !!current?.quote && Date.now() - current.quotedAt < quoteMaxAge,

@@ -56,12 +56,14 @@ export function getSpotFeeQuote(signal?: AbortSignal) {
 }
 
 export type SpotBuyQuote = {
-  accountId: string; bestAsk: string; maxPrice: string; maxSpend: string; qty: string;
+  mode?: "budget"; accountId: string; bestAsk: string; maxPrice?: string; maxSpend: string; qty: string;
   orderValue: string; fee: string; reserved: string;
 };
 
-export function getSpotBuyQuote(symbol: string, maxSpend: string, slippageBps: string, signal?: AbortSignal) {
-  const q = new URLSearchParams({ symbol, maxSpend, slippageBps });
+export function getSpotBuyQuote(symbol: string, maxSpend: string, sizing: "budget" | { slippageBps: string }, signal?: AbortSignal) {
+  const q = new URLSearchParams({ symbol, maxSpend });
+  if (sizing === "budget") q.set("mode", "budget");
+  else q.set("slippageBps", sizing.slippageBps);
   return tradeReq<SpotBuyQuote>(`/trade/spot-buy-quote?${q}`, { signal, cache: "no-store" });
 }
 
@@ -300,6 +302,9 @@ export type SubmitOrderParams = {
   // Hard caps from the Spot market-buy quote, carried unchanged on retry.
   spotMaxPrice?: string;
   spotMaxSpend?: string;
+  // Spot MARKET BUY only: hard quote-currency budget, including fees.
+  // qty must be "0" to fail safely even if a legacy gateway ignores this field.
+  spotQuoteBudget?: string;
   // Futures-only.
   leverage?: number;
   marginMode?: "ISOLATED" | "CROSS";
@@ -328,6 +333,13 @@ export function submitOrder(p: SubmitOrderParams) {
   if (order.budget !== undefined && order.qty !== "") {
     throw new Error("a budget order must not also specify qty");
   }
+  if (order.spotQuoteBudget !== undefined &&
+      (order.qty !== "0" || order.market !== "SPOT" || order.side !== "BUY" || order.type !== "MARKET" ||
+        order.price !== undefined || order.stopPrice !== undefined ||
+        reduceOnly || order.slippageBps !== undefined || order.spotMaxPrice !== undefined ||
+        order.spotMaxSpend !== undefined || order.budget !== undefined)) {
+    throw new Error("a Spot budget buy must not specify fixed quantity or price terms");
+  }
   return tradeReq<OrderResponse>(`/trade/order`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -335,7 +347,7 @@ export function submitOrder(p: SubmitOrderParams) {
       ...order,
       ...(reduceOnly ? { reduceOnly: true } : {}),
       type: order.type ?? "LIMIT",
-      price: order.price ?? "0",
+      ...(order.spotQuoteBudget === undefined ? { price: order.price ?? "0" } : {}),
     }),
   });
 }
@@ -344,7 +356,7 @@ export function submitAttachedOrder(parent: SubmitOrderParams, takeProfit?: Subm
   // Budgets are not supported on attached orders (parent or legs). Fail
   // explicitly instead of silently converting to a quantity order.
   for (const leg of [parent, takeProfit, stopLoss]) {
-    if (leg && leg.budget !== undefined) {
+    if (leg && (leg.budget !== undefined || leg.spotQuoteBudget !== undefined)) {
       throw new Error("budget orders cannot be attached to take-profit or stop-loss orders");
     }
   }
