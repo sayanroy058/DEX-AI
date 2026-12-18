@@ -5,13 +5,13 @@ import { formatPrice } from "@/lib/mockData";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Bot, Sparkles, X, Pencil, Check } from "lucide-react";
-import { getPositions, getOrderHistory, getFills, getPnlHistory, FuturesPositionDTO, OptionsPositionDTO, OrderHistoryDTO, FillDTO, RealizedPnlDTO } from "@/lib/apiClient";
+import { ApiError, getPositions, getOrderHistory, getFills, getPnlHistory, FuturesPositionDTO, OptionsPositionDTO, OrderHistoryDTO, FillDTO, RealizedPnlDTO } from "@/lib/apiClient";
 import { frontendSymbolFor } from "@/lib/backendMarkets";
 import { useFuturesTickers } from "@/lib/useFuturesTickers";
 import { useFundingHistory } from "@/lib/useFundingHistory";
 import { useWallet } from "@/lib/useWallet";
 import { useOrders, type OpenOrder } from "@/lib/useOrders";
-import { canEditOrder, remainingQuantity } from "@/lib/orderEdit";
+import { canAmendOrder, remainingQuantity } from "@/lib/orderEdit";
 import { wsClient, WSEvent } from "@/lib/wsClient";
 import { getMyBots, Bot as BotDTO } from "@/lib/botsApi";
 import { toast } from "sonner";
@@ -91,10 +91,10 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
   const [fills, setFills] = useState<FillDTO[]>([]);
   const [realizedPnl, setRealizedPnl] = useState<RealizedPnlDTO[] | null>(null);
   const [closing, setClosing] = useState<string | null>(null);
-  // Inline "modify order" editor state: which order id is being edited, and
-  // its draft price/qty. There is no backend amend endpoint, so committing
-  // this is a cancel-then-resubmit (see useOrders.modify).
-  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  // Retain the exact order version reviewed when the edit opened. A fill or
+  // another amend during editing must not apply these stale intended terms.
+  const [editingOrder, setEditingOrder] = useState<OpenOrder | null>(null);
+  const editingOrderId = editingOrder?.id;
   const [editPrice, setEditPrice] = useState("");
   const [editQty, setEditQty] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
@@ -131,22 +131,27 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
   };
 
   const startEdit = (o: OpenOrder) => {
-    if (!canEditOrder(o)) return;
-    setEditingOrderId(o.id);
+    if (!canAmendOrder(o)) return;
+    setEditingOrder(o);
     setEditPrice(o.price ?? "");
     setEditQty(remainingQuantity(o));
   };
 
-  const cancelEdit = () => setEditingOrderId(null);
+  const cancelEdit = () => setEditingOrder(null);
 
   const commitEdit = async (o: OpenOrder) => {
+    if (!editingOrder || editingOrder.id !== o.id || savingEdit) return;
     setSavingEdit(true);
     try {
-      await orders.modify(o, { price: editPrice.trim(), qty: editQty.trim() });
+      await orders.modify(editingOrder, { price: editPrice.trim(), qty: editQty.trim() });
       toast.success("Order modified");
-      setEditingOrderId(null);
+      setEditingOrder(null);
     } catch (err) {
-      toast.error("Modify failed", { description: err instanceof Error ? err.message : String(err) });
+      if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) {
+        toast.error("Could not confirm order edit", { description: "Check Open Orders before trying again." });
+      } else {
+        toast.error("Modify failed", { description: err instanceof Error ? err.message : String(err) });
+      }
     } finally {
       setSavingEdit(false);
     }
@@ -314,7 +319,7 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
     };
     const unsubWs = wsClient.subscribe((evt: WSEvent) => {
       const isOwnOrderEvent =
-        (evt.type === "ORDER_FILLED" || evt.type === "ORDER_PARTIALLY_FILLED" || evt.type === "ORDER_CANCELLED") &&
+        (evt.type === "ORDER_FILLED" || evt.type === "ORDER_PARTIALLY_FILLED" || evt.type === "ORDER_CANCELLED" || evt.type === "ORDER_AMENDED") &&
         (!evt.order?.accountId || evt.order.accountId === account);
       if (isOwnOrderEvent) throttledRefetch();
     });
@@ -548,7 +553,7 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                         </td>
                         <td className="text-right">
                           {o.price ? (
-                            <input aria-label="Replacement limit price" value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
+                            <input aria-label="Limit price" value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
                               className="w-20 bg-muted/40 rounded px-1 text-right font-mono text-[11px]" />
                           ) : (
                             <span className="text-muted-foreground">MKT</span>
@@ -566,16 +571,16 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                     <td className="text-right pr-3 flex items-center justify-end gap-1">
                       {editingOrderId === o.id ? (
                         <>
-                          <Button size="icon" variant="ghost" disabled={savingEdit} className="h-6 w-6 text-muted-foreground hover:text-buy"
+                          <Button size="icon" variant="ghost" disabled={savingEdit} aria-label="Save order edit" className="h-6 w-6 text-muted-foreground hover:text-buy"
                             onClick={() => commitEdit(o)}><Check className="h-3 w-3" /></Button>
                           <Button size="icon" variant="ghost" disabled={savingEdit} className="h-6 w-6 text-muted-foreground hover:text-sell"
                             onClick={cancelEdit}><X className="h-3 w-3" /></Button>
                         </>
                       ) : (
                         <>
-                          {canEditOrder(o) && (
+                          {canAmendOrder(o) && (
                             <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-primary"
-                              title="Edit remaining quantity or limit price (cancels and replaces)"
+                              title="Edit remaining size or limit price"
                               onClick={() => startEdit(o)}><Pencil className="h-3 w-3" /></Button>
                           )}
                           <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-sell"
@@ -671,6 +676,7 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                   <th className="text-left">Symbol</th>
                   <th className="text-left">Side</th>
                   <th className="text-right">Size</th>
+                  <th className="text-right">Limit Price</th>
                   <th className="text-right">Avg Fill</th>
                   <th className="text-right">Fee</th>
                   <th className="text-right">Status</th>
@@ -691,29 +697,30 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                         <input aria-label="Remaining order quantity" value={editQty} onChange={(e) => setEditQty(e.target.value)}
                           className="w-16 bg-muted/40 rounded px-1 text-right font-mono text-[11px]" />
                       ) : (
-                        <>{h.filled}/{h.quantity}</>
+                        <>{live?.filled ?? h.filled}/{live?.qty ?? h.quantity}</>
                       )}
                     </td>
                     <td className="text-right">
                       {editingOrderId === h.id ? (
                         parseFloat(h.price) > 0 ? (
-                          <input aria-label="Replacement limit price" value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
+                          <input aria-label="Limit price" value={editPrice} onChange={(e) => setEditPrice(e.target.value)}
                             className="w-20 bg-muted/40 rounded px-1 text-right font-mono text-[11px]" />
                         ) : (
                           <span className="text-muted-foreground">MKT</span>
                         )
                       ) : (
-                        parseFloat(h.avgFillPrice) > 0 ? formatPrice(parseFloat(h.avgFillPrice)) : "—"
+                        Number(live?.price ?? h.price) > 0 ? formatPrice(Number(live?.price ?? h.price)) : "—"
                       )}
                     </td>
+                    <td className="text-right">{Number(h.avgFillPrice) > 0 ? formatPrice(Number(h.avgFillPrice)) : "—"}</td>
                     <td className="text-right text-muted-foreground">{parseFloat(h.feePaid) > 0 ? h.feePaid : "—"}</td>
-                    <td className="text-right text-muted-foreground">{h.status}</td>
+                    <td className="text-right text-muted-foreground">{live?.status ?? h.status}</td>
                     <td className="text-left text-muted-foreground truncate max-w-[220px]" title={h.rejectReason}>{h.rejectReason ?? "—"}</td>
                     <td className="text-right pr-3 flex items-center justify-end gap-1">
                       {live && (
                         editingOrderId === h.id ? (
                           <>
-                            <Button size="icon" variant="ghost" disabled={savingEdit} className="h-6 w-6 text-muted-foreground hover:text-buy"
+                            <Button size="icon" variant="ghost" disabled={savingEdit} aria-label="Save order edit" className="h-6 w-6 text-muted-foreground hover:text-buy"
                               onClick={() => commitEdit(live)}>
                               <Check className="h-3 w-3" />
                             </Button>
@@ -722,9 +729,9 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                           </>
                         ) : (
                           <>
-                            {canEditOrder(live) && (
+                            {canAmendOrder(live) && (
                               <Button size="icon" variant="ghost" className="h-6 w-6 text-muted-foreground hover:text-primary"
-                                title="Edit remaining quantity or limit price (cancels and replaces)"
+                                title="Edit remaining size or limit price"
                                 onClick={() => startEdit(live)}>
                                 <Pencil className="h-3 w-3" />
                               </Button>

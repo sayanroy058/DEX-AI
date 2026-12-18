@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { submitOrder, cancelOrder, getOrders, getMarkets, type SubmitOrderParams, type OpenOrderDTO } from "./apiClient";
-import { checkEditMarket, replacementFields, sameFill, type EditInput } from "./orderEdit";
+import { submitOrder, cancelOrder, amendOrder, getOrders, type SubmitOrderParams, type OpenOrderDTO } from "./apiClient";
+import { amendmentFields, replacementFields, sameFill, type EditInput } from "./orderEdit";
 import { wsClient, WSEvent } from "./wsClient";
 import {
   cancelAndReplace,
-  canonicalize,
   CancelledWithoutReplacement,
   dismissIntent,
   isRetryable,
@@ -46,6 +45,7 @@ export function useOrders(account: string) {
   // rendered array is derived from it.
   const ordersRef = useRef<Map<string, OpenOrder>>(new Map());
   const [orders, setOrders] = useState<OpenOrder[]>([]);
+  const amendEpoch = useRef(0);
 
   const publish = useCallback(() => {
     setOrders(Array.from(ordersRef.current.values()));
@@ -68,8 +68,11 @@ export function useOrders(account: string) {
 
   const refetch = useCallback(() => {
     if (!account) return Promise.resolve();
-    return getOrders(account)
-      .then((res) => applySnapshot(res.orders as OpenOrder[]))
+    const startedBeforeAmend = amendEpoch.current;
+    return getOrders(account, { cache: "no-store" })
+      .then((res) => {
+        if (startedBeforeAmend === amendEpoch.current) applySnapshot(res.orders as OpenOrder[]);
+      })
       .catch(() => {
         /* leave last-known state in place on failure */
       });
@@ -120,6 +123,10 @@ export function useOrders(account: string) {
       const map = ordersRef.current;
       if (TERMINAL.has(o.status)) {
         if (map.delete(o.id)) publish();
+        return;
+      }
+      if (evt.type === "ORDER_AMENDED") {
+        triggerRefetch();
         return;
       }
       const existing = map.get(o.id);
@@ -209,22 +216,36 @@ export function useOrders(account: string) {
     [publish]
   );
 
-  // Cancel-and-replace loses queue priority. Check the live terms and
-  // quantity before cancellation, then verify the final fill count again.
-  const modify = useCallback(
-    async (o: OpenOrder, next: EditInput, opts: IntentOptions = {}) => {
-      const fields = replacementFields(o, next);
-      if (!opts.retry) {
-        const [live, rules] = await Promise.all([
-          getOrders(account, { cache: "no-store" }),
-          getMarkets({ cache: "no-store" }),
-        ]);
-        const current = live.orders.find((row) => row.id === o.id);
-        if (!current || canonicalize(current) !== canonicalize(o)) {
-          throw new Error("This order changed. Review its remaining quantity and try again.");
+  const modify = useCallback(async (order: OpenOrder, edit: EditInput) => {
+    const request = amendmentFields(order, edit);
+    await ownedIntent(account, {}).checkOwner();
+    try {
+      const updated = await amendOrder(request);
+      if (updated.id !== order.id) throw new Error("Edit could not be verified. Refresh open orders before trying again.");
+      amendEpoch.current++;
+      if (wallet.get().connected && wallet.get().userId === account) {
+        const map = ordersRef.current;
+        const live = map.get(order.id);
+        // An earlier poll/WS update may already have shown a later fill or
+        // cancellation. Only replace the same known version.
+        if (live?.amendVersion === order.amendVersion || (live && !TERMINAL.has(live.status) && live.amendVersion === updated.amendVersion)) {
+          map.set(updated.id, updated);
+          publish();
         }
-        checkEditMarket(o, next, rules.find((m) => m.symbol === o.symbol && m.market === o.market));
       }
+      return updated;
+    } finally {
+      triggerRefetch();
+      wallet.refreshBalances().catch(() => {});
+    }
+  }, [account, publish, triggerRefetch]);
+
+  // For existing unresolved cancel-and-replace intents only. New edits
+  // never enter this path and never send a cancellation.
+  const recoverLegacyModify = useCallback(
+    async (o: OpenOrder, next: EditInput, opts: IntentOptions) => {
+      const fields = replacementFields(o, next);
+      if (!opts.retry || !opts.expectedId) throw new Error("Only a stored legacy replacement may be recovered.");
       const res = await cancelAndReplace(
         o.id,
         { kind: "modify", cancelled: o.id, account, source: o, ...fields },
@@ -303,13 +324,13 @@ export function useOrders(account: string) {
       if (!source || source.id !== fp.cancelled) {
         throw new Error("The original edit terms are unavailable. Review open orders before continuing.");
       }
-      return modify(
+      return recoverLegacyModify(
         source,
         { price: fp.price as string | undefined, qty: String(fp.qty) },
         { retry: true, expectedId: i.id },
       );
     },
-    [account, place, placeAttached, modify],
+    [account, place, placeAttached, recoverLegacyModify],
   );
 
   // Removes an unresolved entry. Only call after checking open orders.

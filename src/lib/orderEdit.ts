@@ -31,7 +31,17 @@ export function canEditOrder(o: OpenOrderDTO): boolean {
     && (o.marginMode === "ISOLATED" || o.marginMode === "CROSS");
 }
 
+export function canAmendOrder(o: OpenOrderDTO): boolean {
+  return canEditOrder(o) && o.market === "SPOT" && o.type === "LIMIT" && Boolean(o.amendVersion);
+}
+
 export type EditInput = { price?: string; qty: string };
+
+export function amendmentFields(o: OpenOrderDTO, edit: EditInput) {
+  if (!canAmendOrder(o) || !o.amendVersion) throw new Error("This order does not support an in-place edit.");
+  if (!edit.price || !positive(edit.price) || !positive(edit.qty)) throw new Error("Enter a positive limit price and remaining size.");
+  return { symbol: o.symbol, market: o.market, orderId: o.id, version: o.amendVersion, price: edit.price, remaining: edit.qty };
+}
 
 export function replacementFields(o: OpenOrderDTO, edit: EditInput): Omit<SubmitOrderParams, "account" | "clientOrderId"> {
   if (!canEditOrder(o)) throw new Error("This order cannot be edited safely. Refresh open orders.");

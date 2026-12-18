@@ -3,16 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./apiClient";
 import { useOrders, type OpenOrder } from "./useOrders";
 import { canEditOrder, remainingQuantity, replacementFields } from "./orderEdit";
-import { listUnresolvedIntents } from "./orderIntent";
+import { cancelAndReplace, listUnresolvedIntents } from "./orderIntent";
 
-const mock = vi.hoisted(() => ({ submit: vi.fn(), cancel: vi.fn(), orders: vi.fn(), owner: "alice", session: "alice" }));
+const mock = vi.hoisted(() => ({ submit: vi.fn(), cancel: vi.fn(), amend: vi.fn(), orders: vi.fn(), owner: "alice", session: "alice" }));
 vi.mock("./apiClient", async (load) => ({
   ...await load<typeof import("./apiClient")>(), submitOrder: mock.submit,
-  getOrders: mock.orders, cancelOrder: mock.cancel,
-  getMarkets: async () => [{
-    symbol: "BTC-BI2XUSD", market: "FUTURES", tickSize: "0.25", lotSize: "0.001",
-    enabledOrderTypes: ["LIMIT", "STOP", "POST_ONLY"], maxPrice: "10000", minNotional: "1", maxQuantity: "100",
-  }],
+  getOrders: mock.orders, cancelOrder: mock.cancel, amendOrder: mock.amend,
 }));
 vi.mock("./useWallet", () => ({ wallet: {
   refreshBalances: async () => {}, get: () => ({ connected: true, userId: mock.owner }),
@@ -28,6 +24,9 @@ const success = { status: "FILLED", orderId: "engine-order", filled: "2", trades
 beforeEach(() => {
   localStorage.clear();
   mock.owner = mock.session = "alice";
+  mock.amend.mockReset();
+  mock.cancel.mockReset();
+  mock.orders.mockReset();
   mock.submit.mockReset().mockRejectedValueOnce(new Error("lost response")).mockResolvedValue(success);
   vi.stubGlobal("navigator", { locks: { request: (_key: string, ...args: any[]) => args[args.length - 1]({}) } });
 });
@@ -101,7 +100,13 @@ describe("edit the confirmed remaining order", () => {
     expect(remainingQuantity(source)).toBe("2.125");
     expect(remainingQuantity({ qty: "0.3", filled: "0.2" })).toBe("0.1");
     const { result } = renderHook(() => useOrders("alice"));
-    await act(async () => { await expect(result.current.modify(source, edit)).rejects.toThrow("lost response"); });
+    // Seed the exact intent an older app would already have saved.
+    const fields = replacementFields(source, edit);
+    const fingerprint = { kind: "modify", cancelled: source.id, account: "alice", source, ...fields };
+    await act(async () => {
+      await expect(cancelAndReplace(source.id, fingerprint, mock.cancel, id =>
+        mock.submit({ ...fields, account: "alice", clientOrderId: id }))).rejects.toThrow("lost response");
+    });
     expect(mock.submit.mock.calls[0][0]).toMatchObject({
       type: "LIMIT", reduceOnly: true, marginMode: "CROSS", leverage: 7, qty: "2.125", price: "100.25",
     });
@@ -131,15 +136,41 @@ describe("edit the confirmed remaining order", () => {
       .toMatchObject({ type: "STOP", stopPrice: "102", price: "100.25" });
   });
 
-  it("stops before cancellation on stale terms and never sends a replacement after a racing fill", async () => {
+});
+
+const amendSource: OpenOrder = {
+  id: "same", symbol: "BI2X-BI2XUSD", market: "SPOT", type: "LIMIT", side: "SELL",
+  price: "12.48", qty: "3", filled: "1", hasProtection: false, reduceOnly: false,
+  status: "PARTIALLY_FILLED", amendVersion: "version-reviewed",
+};
+
+describe("in-place amendments", () => {
+  it("submits price and updated remaining size to amend, with the same order ID", async () => {
+    const next = { ...amendSource, price: "12.47", qty: "5", amendVersion: "next-version" };
+    mock.amend.mockResolvedValueOnce(next);
     const { result } = renderHook(() => useOrders("alice"));
-    mock.orders.mockResolvedValueOnce({ orders: [{ ...source, filled: "2" }] });
-    await expect(result.current.modify(source, edit)).rejects.toThrow(/order changed/);
+    await act(async () => {
+      await expect(result.current.modify(amendSource, { price: "12.47", qty: "4" })).resolves.toEqual(next);
+    });
+    expect(mock.amend).toHaveBeenCalledExactlyOnceWith({
+      orderId: "same", price: "12.47", remaining: "4", symbol: "BI2X-BI2XUSD",
+      market: "SPOT", version: "version-reviewed",
+    });
     expect(mock.cancel).not.toHaveBeenCalled();
-    mock.cancel.mockResolvedValueOnce({ orderId: source.id, status: "CANCELLED", filled: "2" });
-    await act(async () => { await expect(result.current.modify(source, edit)).rejects.toThrow(/no replacement/); });
-    expect(mock.cancel).toHaveBeenCalledTimes(1);
     expect(mock.submit).not.toHaveBeenCalled();
     expect(listUnresolvedIntents()).toHaveLength(0);
+  });
+
+  it("never falls back to cancel or place on stale, rejected, or lost responses", async () => {
+    const { result } = renderHook(() => useOrders("alice"));
+    for (const problem of [
+      new ApiError(409, "order changed"), new ApiError(409, "insufficient funds"), new ApiError(404, "missing endpoint"), new Error("lost response"),
+    ]) {
+      mock.amend.mockRejectedValueOnce(problem);
+      await expect(result.current.modify(amendSource, { price: "12.47", qty: "4" })).rejects.toThrow(problem.message);
+    }
+    expect(mock.amend).toHaveBeenCalledTimes(4);
+    expect(mock.cancel).not.toHaveBeenCalled();
+    expect(mock.submit).not.toHaveBeenCalled();
   });
 });

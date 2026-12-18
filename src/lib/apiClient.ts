@@ -381,6 +381,14 @@ export function cancelOrder(symbol: string, market: string, orderId: string) {
   });
 }
 
+export function amendOrder(p: { symbol: string; market: string; orderId: string; version: string; price: string; remaining: string }) {
+  return tradeReq<OpenOrderDTO>(`/trade/amend`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(p),
+  });
+}
+
 export type FuturesPositionDTO = {
   symbol: string;
   side: "BUY" | "SELL";
@@ -408,6 +416,7 @@ export type PositionsResponse = {
 };
 
 export type OpenOrderDTO = {
+  amendVersion?: string;
   // Absent on older servers and optimistic rows: never infer these terms
   // from the history projection, price, or the current ticket.
   type?: SubmitOrderParams["type"];
