@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { UnresolvedIntent } from "@/lib/orderIntent";
 import { isRetryable } from "@/lib/orderIntent";
 import type { useOrders } from "@/lib/useOrders";
 
 type Orders = ReturnType<typeof useOrders>;
+const CONFIRMATION_GRACE_MS = 5000;
 
 const STATE_LABEL: Record<UnresolvedIntent["state"], string> = {
   inflight: "Sending or interrupted",
@@ -23,6 +24,25 @@ export function UnresolvedOrdersBanner({ orders }: { orders: Orders }) {
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
 
+  const [, refreshClock] = useState(0);
+  const now = Date.now();
+  const actionable: UnresolvedIntent[] = [];
+  let nextDeadline = Infinity;
+  for (const intent of unresolved) {
+    const canWait = intent.state !== "conflict" && intent.kind !== "unreadable" &&
+      intent.kind !== "legacy" && Number.isFinite(intent.at) && intent.at > 0 && intent.at <= now;
+    const deadline = intent.at + CONFIRMATION_GRACE_MS;
+    if (canWait && deadline > now) nextDeadline = Math.min(nextDeadline, deadline);
+    else actionable.push(intent);
+  }
+
+  // Delay the warning only, never the submission block or intent tracking.
+  useEffect(() => {
+    if (!Number.isFinite(nextDeadline)) return;
+    const timer = window.setTimeout(() => refreshClock((n) => n + 1), Math.max(0, nextDeadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [nextDeadline]);
+
   if (unresolvedError) {
     return (
       <div role="alert" className="glass rounded-lg px-3 py-2 text-xs text-destructive">
@@ -30,7 +50,7 @@ export function UnresolvedOrdersBanner({ orders }: { orders: Orders }) {
       </div>
     );
   }
-  if (unresolved.length === 0) return null;
+  if (actionable.length === 0) return null;
 
   const run = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key);
@@ -47,9 +67,9 @@ export function UnresolvedOrdersBanner({ orders }: { orders: Orders }) {
   return (
     <div role="status" className="glass rounded-lg px-3 py-2 text-xs space-y-1">
       <div className="font-medium">
-        {unresolved.length} order{unresolved.length > 1 ? "s" : ""} need checking. New orders are blocked until resolved.
+        {actionable.length} {actionable.length === 1 ? "order needs" : "orders need"} checking. New orders are blocked until resolved.
       </div>
-      {unresolved.map((u) => {
+      {actionable.map((u) => {
         const retryable = isRetryable(u);
         return (
           <div key={u.key} className="flex items-center gap-2 flex-wrap">
