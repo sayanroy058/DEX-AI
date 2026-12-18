@@ -24,7 +24,7 @@
 // simple enough to implement directly against the same interface
 // binanceDatafeed.ts already satisfies.
 
-import { readCandles, writeCandles, deliverLateBars, trackTicks, untrackTicks } from "./candleCache";
+import { normalizeCandles, readCandles, writeCandles } from "./candleCache";
 
 const BI2X_CHART_BASE_URL = (import.meta.env.VITE_AUTH_API_URL ?? "http://localhost:8081") + "/bi2x-chart";
 
@@ -94,18 +94,6 @@ function toFeedResolution(resolution: ResolutionString): string {
   return resolution === "D" ? "1D" : resolution;
 }
 
-/** ms-per-bar for each of OUR resolution codes — used only to size the
- * default lookback window on the first history request. */
-const RESOLUTION_TO_MS: Record<string, number> = {
-  "1": 60_000,
-  "5": 5 * 60_000,
-  "15": 15 * 60_000,
-  "30": 30 * 60_000,
-  "60": 60 * 60_000,
-  "240": 4 * 60 * 60_000,
-  "D": 24 * 60 * 60_000,
-};
-
 interface UDFHistoryResponse {
   s: "ok" | "no_data" | "error";
   t?: number[]; // unix seconds
@@ -118,115 +106,223 @@ interface UDFHistoryResponse {
   errmsg?: string;
 }
 
-async function fetchJSON<T>(url: string): Promise<T> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`bi2x chart proxy ${res.status}`);
-  return res.json() as Promise<T>;
+const POLL_MS = 3_000;
+const CACHE_LIMIT = 300;
+let observationID = 0;
+
+type Observation = { bars: Bar[]; asOf: number; id: number };
+type Subscriber = {
+  lastTime: number;
+  onTick: SubscribeBarsCallback;
+  onResetCacheNeeded?: () => void;
+};
+
+type FeedState = {
+  historyHead: number;
+  waitingForHistory: number;
+  refreshAfterReset: boolean;
+  records: Map<number, { bar: Bar; asOf: number; id: number }>;
+  subscribers: Map<string, Subscriber>;
+  pending: Observation[];
+};
+
+function normalizeHistory(response: UDFHistoryResponse, asOf: number): Bar[] {
+  if (response.s === "no_data") return [];
+  if (response.s !== "ok" || !response.t) throw new Error(response.errmsg ?? "bi2x history error");
+  // The UDF feed honors a requested future `to`, unlike a true live clock.
+  // Cap returned data as well, before it reaches TradingView or localStorage.
+  return normalizeCandles(response.t.map((t, i) => ({
+    time: t * 1_000,
+    open: response.o?.[i] as number,
+    high: response.h?.[i] as number,
+    low: response.l?.[i] as number,
+    close: response.c?.[i] as number,
+    volume: response.v?.[i],
+  })).filter((bar) => bar.time <= asOf));
 }
 
-// One shared poll per resolution, fanned out to however many chart panes are
-// currently subscribed (mirrors binanceDatafeed.ts's wsRegistry, but polling
-// instead of a socket — the feed has no live stream, see the spec sent to
-// its owner). 3s matches Price-Fetcher's own BI2X poll cadence (see
-// Price-Fetcher's config.go BitDxFeedPoll default) — polling faster than
-// the upstream feed itself updates would just repeat the same tick.
-const POLL_MS = 3000;
+async function observeHistory(resolution: string, to: number, count: number, signal?: AbortSignal): Promise<Observation> {
+  const asOf = to * 1_000;
+  const id = ++observationID;
+  const query = new URLSearchParams({ symbol: "BI2X", resolution: toFeedResolution(resolution), to: String(to), countback: String(count) });
+  const res = await fetch(BI2X_CHART_BASE_URL + "/history?" + query.toString(), { signal });
+  if (!res.ok) throw new Error("bi2x chart proxy " + res.status);
+  const bars = normalizeHistory(await res.json() as UDFHistoryResponse, asOf);
+  return { bars, asOf, id };
+}
+
+function sameBar(a: Bar, b: Bar): boolean {
+  return a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume;
+}
+
+function remember(state: FeedState, observation: Observation) {
+  for (const bar of observation.bars) {
+    const prev = state.records.get(bar.time);
+    if (!prev || observation.asOf > prev.asOf || (observation.asOf === prev.asOf && observation.id >= prev.id)) {
+      state.records.set(bar.time, { bar, asOf: observation.asOf, id: observation.id });
+    }
+  }
+  const ordered = [...state.records.keys()].sort((a, b) => a - b);
+  for (const time of ordered.slice(0, -CACHE_LIMIT)) state.records.delete(time);
+}
+
+function applyObservation(state: FeedState, resolution: string, packet: Observation, onHistoryChanged?: () => void) {
+  if (!packet.bars.length) return;
+  if (state.waitingForHistory || state.refreshAfterReset || state.subscribers.size === 0) {
+    // A background revalidation can finish before subscribeBars; preserve it
+    // until we know the bar TradingView just painted.
+    state.pending = [...state.pending, packet].slice(-4);
+    return;
+  }
+  const prior = new Map(state.records);
+  remember(state, packet);
+  const firstKnown = Math.min(...prior.keys());
+  const corrected = new Set<Subscriber>();
+  const bucketMs = resolution === "D" ? 86_400_000 : Number(resolution) * 60_000;
+  const updates = new Map<Subscriber, Bar[]>();
+  for (const sub of state.subscribers.values()) {
+    let head = sub.lastTime;
+    const ticks: Bar[] = [];
+    for (const bar of packet.bars) {
+      const stored = state.records.get(bar.time);
+      // Ignore a late response that would regress a more recent same-time
+      // candle, even if its HTTP request finished last.
+      if (stored?.bar !== bar) continue;
+      const old = prior.get(bar.time)?.bar;
+      const changed = !old || !sameBar(old, bar);
+      const canReset = Boolean(sub.onResetCacheNeeded || onHistoryChanged);
+      if (bar.time < head) {
+        if (canReset && changed && bar.time >= firstKnown) corrected.add(sub);
+        continue;
+      }
+      // Polls only fetch the latest few buckets. After a long interruption
+      // missing minutes must be fetched via history instead of skipped.
+      if (canReset && head > 0 && bar.time > head + bucketMs) corrected.add(sub);
+      if (bar.time > head || changed) ticks.push(bar);
+      head = bar.time;
+    }
+    updates.set(sub, ticks);
+  }
+
+  if (corrected.size > 0) {
+    writeCandles("bi2x:" + resolution, [...state.records.values()].map((entry) => entry.bar));
+    // TradingView cannot accept historical corrections via onTick. Invalidate
+    // the affected subscriptions and reload authoritative history instead.
+    state.refreshAfterReset = true;
+    for (const sub of corrected) sub.onResetCacheNeeded?.();
+    onHistoryChanged?.();
+  }
+  for (const [sub, ticks] of updates) {
+    if (corrected.has(sub)) continue;
+    for (const bar of ticks) {
+      sub.lastTime = bar.time;
+      sub.onTick({ ...bar });
+    }
+  }
+}
+
+function flush(state: FeedState, resolution: string, onHistoryChanged?: () => void) {
+  if (state.waitingForHistory || state.refreshAfterReset || !state.subscribers.size) return;
+  const pending = state.pending.sort((a, b) => a.asOf - b.asOf || a.id - b.id);
+  state.pending = [];
+  for (const packet of pending) applyObservation(state, resolution, packet, onHistoryChanged);
+}
+
+// One poll per resolution shared across chart panes; each pane still has its
+// own history and subscriber watermark. A request in flight cannot overlap.
 type PollEntry = {
-  timer: ReturnType<typeof setInterval> | null;
-  listeners: Map<string, SubscribeBarsCallback>;
-  lastBarTime: number;
+  timer?: ReturnType<typeof setInterval>;
+  request?: AbortController;
+  listeners: Map<symbol, (packet: Observation) => void>;
   tick: () => Promise<void>;
 };
 const pollRegistry = new Map<string, PollEntry>();
-
-// Pause every resolution's poll while the tab is hidden and resume (with an
-// immediate tick, same as usePollingResource's visibility handling) when it
-// becomes visible again — see PERFORMANCE-CODE-REVIEW-FINDINGS.md frontend
-// item #7: this poll previously never paused, so a backgrounded chart tab
-// kept hitting the BI2X chart proxy every 3s indefinitely. One listener for
-// the whole module (not per-resolution) is enough since it just iterates
-// pollRegistry's current entries.
 let visibilityListenerAttached = false;
+const visible = () => typeof document === "undefined" || !document.hidden;
+
+function resume(entry: PollEntry) {
+  if (!visible() || entry.timer !== undefined) return;
+  void entry.tick();
+  entry.timer = setInterval(() => void entry.tick(), POLL_MS);
+}
+
+function pause(entry: PollEntry) {
+  if (entry.timer !== undefined) clearInterval(entry.timer);
+  entry.timer = undefined;
+  entry.request?.abort();
+}
+
 function ensureVisibilityListener(): void {
   if (visibilityListenerAttached || typeof document === "undefined") return;
   visibilityListenerAttached = true;
   document.addEventListener("visibilitychange", () => {
     for (const entry of pollRegistry.values()) {
-      if (document.hidden) {
-        if (entry.timer) {
-          clearInterval(entry.timer);
-          entry.timer = null;
-        }
-      } else if (!entry.timer) {
-        void entry.tick();
-        entry.timer = setInterval(() => void entry.tick(), POLL_MS);
-      }
+      if (visible()) resume(entry);
+      else pause(entry);
     }
   });
 }
 
-function startPolling(resolution: ResolutionString, guid: string, onTick: SubscribeBarsCallback): void {
-  const key = resolution;
-  let entry = pollRegistry.get(key);
+function startPolling(resolution: string, listener: (packet: Observation) => void): () => void {
+  let entry = pollRegistry.get(resolution);
   if (!entry) {
-    const listeners = new Map<string, SubscribeBarsCallback>();
-    const state: PollEntry = { timer: null, listeners, lastBarTime: 0, tick: async () => {} };
-
+    const state: PollEntry = { listeners: new Map(), tick: async () => {} };
     state.tick = async () => {
+      if (state.request || !visible()) return;
+      const request = new AbortController();
+      const timeout = setTimeout(() => request.abort(), POLL_MS * 3);
+      state.request = request;
       try {
-        const nowSec = Math.floor(Date.now() / 1000);
-        const res = await fetchJSON<UDFHistoryResponse>(
-          `${BI2X_CHART_BASE_URL}/history?symbol=BI2X&resolution=${toFeedResolution(resolution)}&to=${nowSec}&countback=2`
-        );
-        if (res.s !== "ok" || !res.t || res.t.length === 0) return;
-        const i = res.t.length - 1;
-        const bar: Bar = {
-          time: res.t[i] * 1000,
-          open: res.o![i],
-          high: res.h![i],
-          low: res.l![i],
-          close: res.c![i],
-          volume: res.v?.[i],
-        };
-        // Only forward a bar the library hasn't already seen — a bar with
-        // the same open time as last poll is the same still-forming candle
-        // (an update, which the library also accepts via onTick), a NEWER
-        // open time is a genuinely new bar. Recording it either way keeps
-        // lastBarTime meaningful; the library itself decides update-vs-new
-        // from the bar's own `time` field, so this dedup is purely to avoid
-        // redundant calls with a byte-identical bar between polls.
-        if (bar.time < state.lastBarTime) return;
-        state.lastBarTime = bar.time;
-        listeners.forEach((fn) => fn(bar));
+        const packet = await observeHistory(resolution, Math.floor(Date.now() / 1_000), 2, request.signal);
+        if (!request.signal.aborted && pollRegistry.get(resolution) === state) {
+          state.listeners.forEach((notify) => notify(packet));
+        }
       } catch {
-        // Transient feed/proxy hiccup: skip this tick, the next one retries.
+        // A transient feed/proxy hiccup is retried on the next scheduled tick.
+      } finally {
+        clearTimeout(timeout);
+        if (state.request === request) state.request = undefined;
       }
     };
-
-    if (typeof document === "undefined" || !document.hidden) {
-      state.timer = setInterval(() => void state.tick(), POLL_MS);
-    }
-    void state.tick(); // first tick immediately, don't wait a full interval
-    ensureVisibilityListener();
     entry = state;
-    pollRegistry.set(key, entry);
+    pollRegistry.set(resolution, entry);
   }
-  entry.listeners.set(guid, onTick);
-}
-
-function stopPolling(guid: string): void {
-  for (const [key, entry] of pollRegistry.entries()) {
-    if (entry.listeners.delete(guid) && entry.listeners.size === 0) {
-      if (entry.timer) clearInterval(entry.timer);
-      pollRegistry.delete(key);
+  const key = Symbol();
+  entry.listeners.set(key, listener);
+  ensureVisibilityListener();
+  resume(entry);
+  return () => {
+    entry.listeners.delete(key);
+    if (entry.listeners.size === 0) {
+      pause(entry);
+      if (pollRegistry.get(resolution) === entry) pollRegistry.delete(resolution);
     }
-  }
+  };
 }
 
-export function createBI2XDatafeed() {
+export function createBI2XDatafeed(onHistoryChanged?: () => void) {
+  const destroy = new AbortController();
+  const states = new Map<string, FeedState>();
+  const stops = new Map<string, () => void>();
+  const stateFor = (resolution: string) => {
+    let state = states.get(resolution);
+    if (!state) {
+      state = { historyHead: 0, waitingForHistory: 0, refreshAfterReset: false, records: new Map(), subscribers: new Map(), pending: [] };
+      states.set(resolution, state);
+    }
+    return state;
+  };
+
   return {
+    dispose() {
+      destroy.abort();
+      for (const stop of stops.values()) stop();
+      stops.clear();
+    },
+
     onReady(callback: OnReadyCallback) {
       setTimeout(() => {
+        if (destroy.signal.aborted) return;
         callback({
           supported_resolutions: SUPPORTED_RESOLUTIONS,
           supports_marks: false,
@@ -269,7 +365,7 @@ export function createBI2XDatafeed() {
         volume_precision: 2,
         data_status: "streaming",
       };
-      setTimeout(() => onResolve(symbolInfo), 0);
+      setTimeout(() => { if (!destroy.signal.aborted) onResolve(symbolInfo); }, 0);
     },
 
     async getBars(
@@ -279,48 +375,58 @@ export function createBI2XDatafeed() {
       onResult: HistoryCallback,
       onError: ErrorCallback
     ) {
-      const limit = Math.min(Math.max(periodParams.countBack, 1), 5000); // feed caps at 5000/request
-      const url =
-        `${BI2X_CHART_BASE_URL}/history?symbol=BI2X&resolution=${toFeedResolution(resolution)}` +
-        `&to=${periodParams.to}&countback=${limit}`;
-      const fetchBars = async (): Promise<Bar[] | "no_data"> => {
-        const res = await fetchJSON<UDFHistoryResponse>(url);
-        if (res.s === "no_data") return "no_data";
-        if (res.s === "error" || !res.t) throw new Error(res.errmsg ?? "bi2x history error");
-        return res.t.map((t, i) => ({
-          time: t * 1000,
-          open: res.o![i],
-          high: res.h![i],
-          low: res.l![i],
-          close: res.c![i],
-          volume: res.v?.[i],
-        }));
+      if (destroy.signal.aborted) return;
+      const limit = Math.min(Math.max(periodParams.countBack, 1), 5000);
+      // TradingView's history upper bound is exclusive, and on initial load it
+      // can round that bound up to the next minute. The upstream does not cap
+      // it to now. Sending that future `to` puts TradingView's history head
+      // ahead of all real-time polls until the next minute actually starts.
+      const to = Math.min(Math.floor(Date.now() / 1_000), Math.floor(periodParams.to) - 1);
+      const asOf = to * 1_000;
+      const cacheKey = "bi2x:" + resolution;
+      const state = stateFor(resolution);
+      const publishHistory = (bars: Bar[], origin: Observation) => {
+        remember(state, origin);
+        if (periodParams.firstDataRequest) {
+          state.historyHead = bars.at(-1)?.time ?? 0;
+          for (const sub of state.subscribers.values()) sub.lastTime = Math.max(sub.lastTime, state.historyHead);
+        }
+        onResult(bars.map((bar) => ({ ...bar })), { noData: bars.length === 0 });
       };
-      // First load of a chart: paint cached candles right away, then refresh
-      // in the background and stream in anything newer (see candleCache.ts).
-      const cacheKey = `bi2x:${resolution}`;
-      const cached = periodParams.firstDataRequest ? readCandles(cacheKey) : null;
-      if (cached) {
-        onResult(cached.slice(-limit), { noData: false });
-        fetchBars()
-          .then((fresh) => {
-            if (fresh === "no_data") return;
-            writeCandles(cacheKey, fresh);
-            deliverLateBars(cacheKey, fresh.filter((b) => b.time >= cached[cached.length - 1].time));
-          })
-          .catch(() => {});
+      const cached = periodParams.firstDataRequest && !state.refreshAfterReset
+        ? readCandles(cacheKey)?.filter((bar) => bar.time <= asOf).slice(-limit)
+        : null;
+      if (cached?.length) {
+        publishHistory(cached, { bars: cached, asOf: -Infinity, id: 0 });
+        void observeHistory(resolution, to, limit, destroy.signal).then((packet) => {
+          if (destroy.signal.aborted || !packet.bars.length) return;
+          applyObservation(state, resolution, packet, onHistoryChanged);
+          // Persist without reintroducing a purged future or overwriting a
+          // candle observed in a later real-time snapshot.
+          const cache = new Map(packet.bars.map((bar) => [bar.time, bar]));
+          for (const entry of state.records.values()) {
+            if (entry.asOf >= packet.asOf) cache.set(entry.bar.time, entry.bar);
+          }
+          writeCandles(cacheKey, [...cache.values()]);
+        }).catch(() => {});
         return;
       }
+
+      if (periodParams.firstDataRequest) state.waitingForHistory++;
       try {
-        const bars = await fetchBars();
-        if (bars === "no_data") {
-          onResult([], { noData: true });
-          return;
-        }
-        if (periodParams.firstDataRequest) writeCandles(cacheKey, bars);
-        onResult(bars, { noData: bars.length === 0 });
+        const packet = await observeHistory(resolution, to, limit, destroy.signal);
+        if (destroy.signal.aborted) return;
+        const bars = packet.bars.slice(-limit);
+        if (periodParams.firstDataRequest && bars.length) writeCandles(cacheKey, bars);
+        publishHistory(bars, { ...packet, bars });
       } catch (err) {
-        onError(err instanceof Error ? err.message : String(err));
+        if (!destroy.signal.aborted) onError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (periodParams.firstDataRequest) {
+          state.waitingForHistory--;
+          state.refreshAfterReset = false;
+          if (!destroy.signal.aborted) flush(state, resolution, onHistoryChanged);
+        }
       }
     },
 
@@ -328,14 +434,24 @@ export function createBI2XDatafeed() {
       _symbolInfo: LibrarySymbolInfo,
       resolution: ResolutionString,
       onTick: SubscribeBarsCallback,
-      listenerGuid: string
+      listenerGuid: string,
+      onResetCacheNeeded?: () => void,
     ) {
-      startPolling(resolution, listenerGuid, trackTicks(`bi2x:${resolution}`, listenerGuid, onTick));
+      if (destroy.signal.aborted) return;
+      stops.get(listenerGuid)?.();
+      const state = stateFor(resolution);
+      state.subscribers.set(listenerGuid, { onTick, lastTime: state.historyHead, onResetCacheNeeded });
+      const stopPoll = startPolling(resolution, (packet) => applyObservation(state, resolution, packet, onHistoryChanged));
+      stops.set(listenerGuid, () => {
+        state.subscribers.delete(listenerGuid);
+        stopPoll();
+      });
+      flush(state, resolution, onHistoryChanged);
     },
 
     unsubscribeBars(listenerGuid: string) {
-      untrackTicks(listenerGuid);
-      stopPolling(listenerGuid);
+      stops.get(listenerGuid)?.();
+      stops.delete(listenerGuid);
     },
   };
 }

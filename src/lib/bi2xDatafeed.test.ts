@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createBI2XDatafeed } from "./bi2xDatafeed";
-import { clearCandleCache } from "./candleCache";
+import { clearCandleCache, writeCandles } from "./candleCache";
 
 function mockFetchJSON(body: unknown, ok = true, status = 200) {
   return vi.fn().mockResolvedValue({
@@ -18,6 +18,7 @@ describe("createBI2XDatafeed", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it("resolveSymbol resolves BI2X with a 5-decimal pricescale", async () => {
@@ -74,7 +75,7 @@ describe("createBI2XDatafeed", () => {
       df.getBars(
         {} as any,
         "1",
-        { from: 0, to: 1789156800, countBack: 10, firstDataRequest: true },
+        { from: 0, to: 1789156801, countBack: 10, firstDataRequest: true },
         (bars) => resolve(bars),
         (e) => reject(new Error(e))
       );
@@ -198,5 +199,185 @@ describe("createBI2XDatafeed", () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(ticks).toContain(220_000);
     df.unsubscribeBars("guid-1");
+  });
+});
+
+const minute29 = Date.parse("2026-12-18T09:29:00Z") / 1000;
+const minute30 = minute29 + 60;
+const minute31 = minute30 + 60;
+
+function bars(values: [number, number][]) {
+  const p = values.map((row) => row[1]);
+  return { s: "ok", t: values.map((row) => row[0]), o: p, h: p, l: p, c: p, v: p.map(() => 1) };
+}
+function fixtureFetch(history: (to: number, count: number) => unknown) {
+  return vi.fn(async (url: string) => {
+    const query = new URL(url).searchParams;
+    const data = history(Number(query.get("to")), Number(query.get("countback")));
+    return { ok: true, status: 200, json: async () => data };
+  });
+}
+function requestHistory(df: ReturnType<typeof createBI2XDatafeed>, to = minute31, countBack = 20) {
+  return new Promise<{ time: number; close: number }[]>((resolve, reject) => df.getBars(
+    {} as any, "1", { from: 0, to, countBack, firstDataRequest: true },
+    resolve, (message) => reject(new Error(message)),
+  ));
+}
+function candle(time: number, price: number) {
+  return { time: time * 1000, open: price, high: price, low: price, close: price, volume: 1 };
+}
+
+describe("BI2X history and live candles share the chart watermark", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date((minute30 + 21) * 1000));
+    clearCandleCache();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("reproduces and prevents a future history bar outrunning the live 09:30 candle", async () => {
+    const fetch = fixtureFetch((to, count) => {
+      if (to >= minute31) return bars([[minute30, 12.23], [minute31, 12.30]]);
+      return bars([[minute29, 12.20], [minute30, count === 2 ? 12.23 : 12.22]]);
+    });
+    vi.stubGlobal("fetch", fetch);
+    const df = createBI2XDatafeed();
+    try {
+      const history = await requestHistory(df);
+      expect(new URL(fetch.mock.calls[0][0]).searchParams.get("to")).toBe(String(minute30 + 21));
+      expect(history.map((bar) => bar.time)).toEqual([minute29 * 1000, minute30 * 1000]);
+      const tick = vi.fn();
+      df.subscribeBars({} as any, "1", tick, "future-boundary");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tick.mock.calls.map(([b]) => [b.time, b.close])).toEqual([[minute30 * 1000, 12.23]]);
+      vi.setSystemTime(new Date(minute31 * 1000));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(tick.mock.calls.map(([b]) => b.time)).toEqual([minute30 * 1000, minute31 * 1000]);
+    } finally { df.dispose(); }
+  });
+
+  it("sorts/deduplicates history, purges a future cached candle, and keeps equal-time live updates", async () => {
+    writeCandles("bi2x:1", [candle(minute29, 12.19), candle(minute30, 12.20), candle(minute31, 99)]);
+    vi.stubGlobal("fetch", fixtureFetch(() => bars([
+      [minute31, 99], [minute30, 12.21], [minute29, 12.19], [minute30, 12.22],
+    ])));
+    const df = createBI2XDatafeed();
+    try {
+      const history = await requestHistory(df);
+      expect(history.map((bar) => [bar.time, bar.close])).toEqual([[minute29 * 1000, 12.19], [minute30 * 1000, 12.20]]);
+      const tick = vi.fn();
+      df.subscribeBars({} as any, "1", tick, "clamp-cached");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tick.mock.calls.map(([bar]) => [bar.time, bar.close])).toEqual([[minute30 * 1000, 12.22]]);
+      expect(await requestHistory(createBI2XDatafeed())).toEqual([candle(minute29, 12.19), candle(minute30, 12.22)]);
+    } finally { df.dispose(); }
+  });
+
+  it("resets historical corrections and reloads them as history, rather than emitting older ticks", async () => {
+    let corrected = false;
+    const fetch = fixtureFetch(() => bars([[minute29, corrected ? 12.19 : 12.20], [minute30, 12.22]]));
+    vi.stubGlobal("fetch", fetch);
+    const reload = vi.fn();
+    const df = createBI2XDatafeed(reload);
+    try {
+      const history = await requestHistory(df);
+      expect(history[0].close).toBe(12.20);
+      corrected = true;
+      const tick = vi.fn();
+      const reset = vi.fn();
+      df.subscribeBars({} as any, "1", tick, "corrected-past", reset);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tick).not.toHaveBeenCalled();
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(reload).toHaveBeenCalledTimes(1);
+      const before = fetch.mock.calls.length;
+      const fresh = await requestHistory(df);
+      expect(fetch.mock.calls.length).toBe(before + 1);
+      expect(fresh[0].close).toBe(12.19);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally { df.dispose(); }
+  });
+
+  it("does not let a late history refresh rewind a more recent same-bucket update", async () => {
+    writeCandles("bi2x:1", [candle(minute29, 12.20), candle(minute30, 12.21)]);
+    let finish: (value: unknown) => void = () => {};
+    const refreshed = new Promise((resolve) => { finish = resolve; });
+    let live = 12.22;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true,
+      json: () => new URL(url).searchParams.get("countback") === "2"
+        ? Promise.resolve(bars([[minute29, 12.20], [minute30, live]]))
+        : refreshed,
+    })));
+    const df = createBI2XDatafeed();
+    try {
+      await requestHistory(df);
+      const tick = vi.fn();
+      df.subscribeBars({} as any, "1", tick, "same-bucket");
+      await vi.advanceTimersByTimeAsync(0);
+      live = 12.24;
+      await vi.advanceTimersByTimeAsync(3000);
+      await Promise.resolve();
+      finish(bars([[minute29, 12.20], [minute30, 12.23]]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tick.mock.calls.map(([bar]) => [bar.time, bar.close])).toEqual([
+        [minute30 * 1000, 12.22], [minute30 * 1000, 12.24],
+      ]);
+    } finally { df.dispose(); }
+  });
+
+  it("buffers a poll while history is loading and discards late callbacks when the widget is replaced", async () => {
+    let release: (value: unknown) => void = () => {};
+    const delayed = new Promise((resolve) => { release = resolve; });
+    const fetch = vi.fn(async (url: string) => ({
+      ok: true,
+      json: () => new URL(url).searchParams.get("countback") === "2"
+        ? Promise.resolve(bars([[minute30, 12.23]]))
+        : delayed,
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const old = createBI2XDatafeed();
+    const ended = vi.fn();
+    const oldHistory = old.getBars({} as any, "1", { from: 0, to: minute31, countBack: 20, firstDataRequest: true }, ended, ended);
+    old.subscribeBars({} as any, "1", ended, "shared-id");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).not.toHaveBeenCalled();
+    old.dispose();
+    const next = createBI2XDatafeed();
+    try {
+      const tick = vi.fn();
+      next.subscribeBars({} as any, "1", tick, "shared-id");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(tick).toHaveBeenCalledTimes(1);
+      release(bars([[minute30, 12.22]]));
+      await oldHistory;
+      expect(ended).not.toHaveBeenCalled();
+      expect(tick.mock.calls[0][0].close).toBe(12.23);
+    } finally { next.dispose(); }
+  });
+
+  it("reloads a gap after a long pause rather than silently skipping intermediate candles", async () => {
+    const gapHead = minute31 + 4 * 60;
+    vi.stubGlobal("fetch", fixtureFetch((to) => to < minute31
+      ? bars([[minute29, 12.20], [minute30, 12.22]])
+      : bars([[gapHead - 60, 12.31], [gapHead, 12.32]])));
+    const reload = vi.fn();
+    const df = createBI2XDatafeed(reload);
+    try {
+      await requestHistory(df);
+      const tick = vi.fn();
+      const reset = vi.fn();
+      df.subscribeBars({} as any, "1", tick, "missing-minutes", reset);
+      await vi.advanceTimersByTimeAsync(0);
+      vi.setSystemTime(new Date(gapHead * 1000));
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(tick).not.toHaveBeenCalled();
+    } finally { df.dispose(); }
   });
 });

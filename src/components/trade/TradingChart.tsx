@@ -214,6 +214,7 @@ function ChartPane({ symbol, timeframe }: { symbol: string; timeframe: string })
 
   useEffect(() => {
     let cancelled = false;
+    let disposeDatafeed: (() => void) | undefined;
     const container = containerRef.current;
     if (!container) return;
     container.innerHTML = "";
@@ -292,20 +293,34 @@ function ChartPane({ symbol, timeframe }: { symbol: string; timeframe: string })
         // The previous symbol's widget persists during teardown. Read only
         // now so that final save is included in this chart's restored state.
         const savedData = readSavedData();
-        widgetRef.current = new window.TradingView.widget({
+        const reloadHistory = () => {
+          const current = widgetRef.current;
+          if (cancelled || !current) return;
+          void current.chartReady().then(() => {
+            if (!cancelled && widgetRef.current === current) current.activeChart().resetData();
+          }).catch(() => {});
+        };
+        const bi2xFeed = isBi2x ? createBI2XDatafeed(reloadHistory) : undefined;
+        disposeDatafeed = bi2xFeed?.dispose;
+        const widget = new window.TradingView.widget({
           ...commonOptions,
           ...(savedData ? { saved_data: savedData } : {}),
           auto_save_delay: 1,
           symbol: isBi2x ? "BI2X" : base,
-          datafeed: isBi2x ? createBI2XDatafeed() : createBinanceDatafeed(),
+          datafeed: bi2xFeed ?? createBinanceDatafeed(),
           library_path: CHART_LIBRARY_ROOT,
           studies_overrides: {},
         });
+        widgetRef.current = widget;
         widgetThemeRef.current = initialTheme;
-        widgetRef.current.onChartReady(() => {
-          if (cancelled) return;
-          widgetRef.current.subscribe("onAutoSaveNeeded", persist);
-        });
+        // Both provisioned Advanced Charting bundles expose chartReady().
+        // Capturing the instance also prevents an old chart's promise from
+        // subscribing on the replacement chart after a symbol switch.
+        void widget.chartReady().then(() => {
+          if (cancelled || widgetRef.current !== widget) return;
+          widget.subscribe("onAutoSaveNeeded", persist);
+        }).catch(() => {});
+
       });
     } else {
       // tv.js's free embed widget resolves its container by id string at
@@ -332,6 +347,7 @@ function ChartPane({ symbol, timeframe }: { symbol: string; timeframe: string })
 
     return () => {
       cancelled = true;
+      disposeDatafeed?.();
       window.removeEventListener("beforeunload", onUnload);
       persistRef.current?.();
       persistRef.current = null;
