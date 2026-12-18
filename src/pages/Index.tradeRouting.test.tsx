@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -8,6 +8,7 @@ import Index from "./Index";
 
 const fixture = vi.hoisted(() => ({
   place: vi.fn(async (_order: unknown) => ({ orderId: "mock-order", status: "OPEN", filled: "0" })),
+  getSpotFeeQuote: vi.fn(),
   useSpotMetadata: false,
   markets: [
     { symbol: "BI2X-BI2XUSD", base: "BI2X", category: "spot", asset: "crypto", favorite: true, price: 100, change24h: 0 },
@@ -18,9 +19,15 @@ const fixture = vi.hoisted(() => ({
 
 vi.mock("@/lib/useOrders", () => ({ useOrders: () => ({ place: fixture.place, orders: [] }) }));
 vi.mock("@/lib/account", () => ({ useAccount: () => "test-account" }));
+// Route through the real fee hook, but never fetch actual fees in this suite.
+vi.mock("@/lib/apiClient", async (load) => ({
+  ...await load<typeof import("@/lib/apiClient")>(),
+  getSpotFeeQuote: fixture.getSpotFeeQuote,
+}));
 vi.mock("@/lib/useWallet", () => ({
   useWallet: () => ({
     connected: true,
+    userId: "test-account",
     balances: [{ asset: "BI2XUSD", available: 1000 }],
     balancesByArea: { FUTURES: { available: 1000 } },
   }),
@@ -64,11 +71,15 @@ function renderPage(url = "/trade") {
   return render(<MemoryRouter initialEntries={[url]}><TooltipProvider><Index /></TooltipProvider></MemoryRouter>);
 }
 
-function submit(label: string, market: "SPOT" | "FUTURES", symbol = "BI2X-BI2XUSD") {
+async function submit(label: string, market: "SPOT" | "FUTURES", symbol = "BI2X-BI2XUSD") {
   fixture.place.mockClear();
-  fireEvent.click(screen.getByRole("button", { name: label }));
-  expect(fixture.place).toHaveBeenCalledTimes(1);
-  expect(fixture.place).toHaveBeenCalledWith(expect.objectContaining({ market, symbol }));
+  const button = screen.getByRole("button", { name: label });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await waitFor(() => {
+    expect(fixture.place).toHaveBeenCalledTimes(1);
+    expect(fixture.place).toHaveBeenCalledWith(expect.objectContaining({ market, symbol }));
+  });
 }
 
 function clickTab(name: string) {
@@ -78,49 +89,62 @@ function clickTab(name: string) {
 describe("trade ticket instrument routing", () => {
   beforeEach(() => {
     fixture.place.mockClear();
+    fixture.getSpotFeeQuote.mockReset().mockResolvedValue({
+      accountId: "test-account", makerRate: "0.001", takerRate: "0.002",
+    });
     fixture.useSpotMetadata = false;
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
 
-  it("keeps Spot selected while browsing Future and keeps Future selected while browsing Spot", () => {
+  it("keeps Spot selected while browsing Future and keeps Future selected while browsing Spot", async () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Future" }));
-    submit("Buy BI2X", "SPOT");
+    await submit("Buy BI2X", "SPOT");
     fireEvent.click(screen.getByRole("button", { name: "BI2X-PERP" }));
-    submit("Open Long 10x", "FUTURES");
+    await submit("Open Long 10x", "FUTURES");
     fireEvent.click(screen.getByRole("button", { name: "Spot" }));
-    submit("Open Long 10x", "FUTURES");
+    await submit("Open Long 10x", "FUTURES");
     fireEvent.click(screen.getByRole("button", { name: "BI2X-BI2XUSD" }));
-    submit("Buy BI2X", "SPOT");
+    await submit("Buy BI2X", "SPOT");
   });
 
-  it("routes the right ticket's Spot and Futures tabs to the correct sibling without switching filters", () => {
+  it("routes the right ticket's Spot and Futures tabs to the correct sibling without switching filters", async () => {
     renderPage();
     expect(screen.queryByRole("button", { name: "BI2X-PERP" })).not.toBeInTheDocument();
     clickTab("Futures");
-    submit("Open Long 10x", "FUTURES");
+    await submit("Open Long 10x", "FUTURES");
     expect(screen.queryByRole("button", { name: "BI2X-PERP" })).not.toBeInTheDocument();
     clickTab("Spot");
-    submit("Buy BI2X", "SPOT");
+    await submit("Buy BI2X", "SPOT");
   });
 
-  it("selects each instrument correctly from the mixed Favorites list", () => {
+  it("selects each instrument correctly from the mixed Favorites list", async () => {
     renderPage();
     fireEvent.click(screen.getByTitle("Favorites"));
     fireEvent.click(screen.getByRole("button", { name: "BTC-PERP" }));
     expect(screen.getByRole("tab", { name: "Spot" })).toBeDisabled();
-    submit("Open Long 10x", "FUTURES", "BTC-BI2XUSD");
+    await submit("Open Long 10x", "FUTURES", "BTC-BI2XUSD");
     fireEvent.click(screen.getByRole("button", { name: "BI2X-BI2XUSD" }));
-    submit("Buy BI2X", "SPOT");
+    await submit("Buy BI2X", "SPOT");
   });
 
   it.each([
     ["/trade?symbol=BI2X-BI2XUSD&mode=futures", "Buy BI2X", "SPOT"],
     ["/trade?symbol=BI2X-PERP&mode=spot", "Open Long 10x", "FUTURES"],
     ["/trade?mode=futures", "Open Long 10x", "FUTURES"],
-  ] as const)("allows only the registered instrument market for %s", (url, label, market) => {
+  ] as const)("allows only the registered instrument market for %s", async (url, label, market) => {
     renderPage(url);
-    submit(label, market);
+    await submit(label, market);
+  });
+
+  it("keeps the Spot Buy button disabled when fee data is unavailable", async () => {
+    fixture.getSpotFeeQuote.mockRejectedValue(new Error("fixture: fees unavailable"));
+    renderPage();
+    await waitFor(() => expect(fixture.getSpotFeeQuote).toHaveBeenCalled());
+    const button = screen.getByRole("button", { name: "Buy BI2X" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(fixture.place).not.toHaveBeenCalled();
   });
 
   it("does not submit an unknown instrument", () => {

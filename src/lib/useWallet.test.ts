@@ -38,6 +38,7 @@ function createWalletConnectProvider(opts: { accounts?: string[]; startConnected
 }
 
 const walletConnectInitMock = vi.fn();
+const testWalletConnectProjectId = "vitest-walletconnect-project";
 vi.mock("@walletconnect/ethereum-provider", () => ({
   EthereumProvider: { init: (...args: unknown[]) => walletConnectInitMock(...args) },
 }));
@@ -73,11 +74,16 @@ describe("wallet state", () => {
     window.localStorage.clear();
     vi.restoreAllMocks();
     walletConnectInitMock.mockReset();
+    // The SDK is mocked. Exercise its local configuration guard without
+    // depending on a developer's .env or using real project credentials.
+    vi.stubEnv("VITE_WALLETCONNECT_PROJECT_ID", testWalletConnectProjectId);
     // Clear the module-level cached WalletConnect provider singleton so each
     // test's fresh walletConnectInitMock mock is actually exercised, rather
     // than a previous test's already-resolved provider being reused.
     await wallet.disconnect();
   });
+
+  afterEach(() => vi.unstubAllEnvs());
 
   it("shortens addresses consistently", () => {
     expect(shortAddress("0x1234567890abcdef1234567890abcdef12345678")).toBe("0x1234...5678");
@@ -223,7 +229,7 @@ describe("wallet state", () => {
 
     await wallet.connect("walletconnect");
 
-    expect(walletConnectInitMock).toHaveBeenCalled();
+    expect(walletConnectInitMock).toHaveBeenCalledWith(expect.objectContaining({ projectId: testWalletConnectProjectId }));
     expect(wc.request).toHaveBeenCalledWith({ method: "eth_requestAccounts", params: undefined });
     expect(wallet.get().walletId).toBe("walletconnect");
     expect(wallet.get().address).toBe("0x9999000000000000000000000000000000000009");
