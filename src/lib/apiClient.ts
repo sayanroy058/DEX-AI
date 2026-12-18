@@ -194,7 +194,8 @@ function sleep(ms: number): Promise<void> {
 
 export function getDepth(symbol: string, market: string, levels = 20, opts?: Pick<RequestInit, "signal">) {
   const params = new URLSearchParams({ symbol, market, levels: String(levels) });
-  return req<DepthResponse>(`/depth?${params}`, opts);
+  // The book scheduler owns retry/backoff; bypass the browser's HTTP cache.
+  return req<DepthResponse>(`/depth?${params}`, { ...opts, cache: "no-store" }, 1);
 }
 
 // Real order-book-derived and settlement-derived numbers — no 24h

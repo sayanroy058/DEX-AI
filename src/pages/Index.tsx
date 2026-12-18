@@ -696,8 +696,16 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
 
   const maxBidTotal = Math.max(...book.bids.map(b => b.total), 1);
   const maxAskTotal = Math.max(...book.asks.map(a => a.total), 1);
-  const spread = (book.asks[0]?.price ?? 0) - (book.bids[0]?.price ?? 0);
-  const spreadPct = price > 0 ? (spread / price) * 100 : 0;
+  const bestBid = book.bids[0]?.price;
+  const bestAsk = book.asks[0]?.price;
+  const spreadPct = price > 0 && bestBid != null && bestAsk != null ? ((bestAsk - bestBid) / price) * 100 : null;
+  const bookBadge = {
+    live: { label: "Live", detail: "Recent order book snapshot; update stream connected.", tone: "bg-emerald-500/15 text-emerald-400" },
+    polling: { label: "Polling", detail: "Recent order book snapshot from periodic refresh; update stream unavailable.", tone: "bg-muted text-muted-foreground" },
+    stale: { label: "Stale", detail: "Showing the last known depth. Prices may have changed.", tone: "bg-amber-500/15 text-amber-400" },
+    unavailable: { label: "Unavailable", detail: "Could not load order book depth; retrying.", tone: "bg-amber-500/15 text-amber-400" },
+    loading: { label: "Loading", detail: "Fetching order book depth.", tone: "bg-muted text-muted-foreground" },
+  }[liveBook.status];
 
   const tradeForm = (
     <div className="glass h-full min-h-0 rounded-xl flex flex-col relative">
@@ -747,15 +755,13 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
         >
           Trades
         </button>
-        {/* Live badge only — there's no longer a "Simulated" state to
-            label; a market with no backend order book shows the "not
-            available" panel below instead of fake data with a badge. */}
-        {backendMarket && (
+        {backendMarket && tab === "book" && (
           <span
-            className="mx-1 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide shrink-0 bg-emerald-500/15 text-emerald-400"
-            title="Live order book and trades from the exchange"
+            role="status"
+            className={cn("mx-1 px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wide shrink-0", bookBadge.tone)}
+            title={bookBadge.detail + (liveBook.updatedAt != null ? " Last checked " + new Date(liveBook.updatedAt).toLocaleTimeString() + "." : "")}
           >
-            Live
+            {bookBadge.label}
           </span>
         )}
         {/* Collapse / expand toggle */}
@@ -816,8 +822,11 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
 
             {/* Spread row */}
             <div className="px-2 py-1 border-y border-border/50 flex items-center justify-between bg-muted/20 shrink-0">
-              <span className="text-primary font-bold text-sm font-mono neon-text">{formatPrice(price)}</span>
-              <span className="text-muted-foreground text-[9px]">Spread {spreadPct.toFixed(3)}%</span>
+              <div className="flex items-baseline gap-1.5" title="Market reference, not an execution quote. Market sells match available bids; market buys match available asks.">
+                <span className="text-primary font-bold text-sm font-mono neon-text">{price > 0 ? formatPrice(price) : "—"}</span>
+                <span className="text-muted-foreground text-[9px]">Reference</span>
+              </div>
+              <span className="text-muted-foreground text-[9px]">Spread {spreadPct == null ? "—" : spreadPct.toFixed(3) + "%"}</span>
             </div>
 
             {/* Bids */}

@@ -676,8 +676,8 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                   <th className="text-left">Symbol</th>
                   <th className="text-left">Side</th>
                   <th className="text-right">Size</th>
-                  <th className="text-right">Limit Price</th>
-                  <th className="text-right">Avg Fill</th>
+                  <th className="text-right" title="The order price, or the protection boundary for some market orders. It is not the executed price.">Order Price</th>
+                  <th className="text-right" title="Quantity-weighted average price of executed fills.">Avg Fill</th>
                   <th className="text-right">Fee</th>
                   <th className="text-right">Status</th>
                   <th className="text-left">Reason</th>

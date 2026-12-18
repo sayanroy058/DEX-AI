@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
   place: vi.fn(async (_order: unknown) => ({ orderId: "mock-order", status: "OPEN", filled: "0" })),
   getSpotFeeQuote: vi.fn(),
   useSpotMetadata: false,
+  bookStatus: "live" as "live" | "polling" | "stale",
   markets: [
     { symbol: "BI2X-BI2XUSD", base: "BI2X", category: "spot", asset: "crypto", favorite: true, price: 100, change24h: 0 },
     { symbol: "BI2X-PERP", base: "BI2X", category: "perp", asset: "crypto", price: 100, change24h: 0 },
@@ -53,7 +54,7 @@ vi.mock("@/lib/useMarkets", () => ({
 }));
 vi.mock("@/lib/useLivePrice", () => ({ useLivePrice: () => 100 }));
 vi.mock("@/lib/useOrderBook", () => ({
-  useOrderBook: () => ({ bids: [], asks: [] }), useRecentTrades: () => [],
+  useOrderBook: () => ({ bids: [], asks: [], status: fixture.bookStatus, updatedAt: Date.UTC(2026, 11, 18, 9, 1) }), useRecentTrades: () => [],
 }));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }));
@@ -93,7 +94,17 @@ describe("trade ticket instrument routing", () => {
       accountId: "test-account", makerRate: "0.001", takerRate: "0.002",
     });
     fixture.useSpotMetadata = false;
+    fixture.bookStatus = "live";
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+
+  it("labels stale book data without presenting the market reference as an executable bid", async () => {
+    fixture.bookStatus = "stale";
+    renderPage();
+    expect(screen.getByText("Stale")).toHaveAttribute("title", expect.stringMatching(/Last checked/));
+    expect(screen.queryByText("Live")).not.toBeInTheDocument();
+    expect(screen.getByText("Reference").parentElement).toHaveAttribute("title", expect.stringMatching(/not an execution quote/));
+    await waitFor(() => expect(fixture.getSpotFeeQuote).toHaveBeenCalled());
   });
 
   it("keeps Spot selected while browsing Future and keeps Future selected while browsing Spot", async () => {
