@@ -59,6 +59,8 @@ function TradeTicket({
   onModeChange,
   orders,
   initialSide,
+  side: controlledSide,
+  onSideChange,
 }: {
   symbol: string;
   price: number;
@@ -68,12 +70,11 @@ function TradeTicket({
   mode?: MarketMode;
   onModeChange?: (mode: MarketMode) => void;
   orders: ReturnType<typeof useOrders>;
-  // Preselects the Buy/Sell toggle on first render — used by the chart's
-  // floating Buy/Sell button (TradingChart.tsx) so tapping "Sell" there
-  // opens this same panel already on the sell side instead of always
-  // defaulting to buy. Uncontrolled after mount (the user can still freely
-  // switch sides); only read once via useState's initializer.
+  // The ordinary ticket manages its side internally. The expanded chart
+  // controls it so both the floating buttons and in-ticket tabs stay in sync.
   initialSide?: Side;
+  side?: Side;
+  onSideChange?: (side: Side) => void;
 }) {
   const baseAsset = symbol.split("-")[0] || "BTC";
   const backendMarket = backendMarketFor(symbol);
@@ -92,7 +93,12 @@ function TradeTicket({
   const quoteAsset = marketMetadata?.quoteCurrency || symbol.split("-")[1] || "BI2XUSD";
   const walletState = useWallet();
   const mode = controlledMode ?? (backendMarket?.market === "FUTURES" ? "futures" : "spot");
-  const [side, setSide] = useState<Side>(initialSide ?? "buy");
+  const [localSide, setLocalSide] = useState<Side>(initialSide ?? "buy");
+  const side = controlledSide ?? localSide;
+  const setSide = (next: Side) => {
+    if (controlledSide === undefined) setLocalSide(next);
+    onSideChange?.(next);
+  };
   const isSpotSell = mode === "spot" && side === "sell";
   const isSpotBuy = mode === "spot" && side === "buy";
   const isOptions = mode === "options";

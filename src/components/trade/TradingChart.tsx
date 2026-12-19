@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { INITIAL_MARKETS } from "@/lib/mockData";
 import { CHART_LIBRARY_ROOT, CHART_STANDALONE_URL } from "@/lib/chartAssetPaths";
@@ -7,7 +7,8 @@ import { createBI2XDatafeed } from "@/lib/bi2xDatafeed";
 import { readTheme, type ThemeMode } from "@/lib/theme";
 import { Maximize2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { TradePanel, type MarketMode, type Side } from "@/components/trade/TradePanel";
+import type { MarketMode } from "@/components/trade/TradePanel";
+import { ExpandedChartTradeControls } from "@/components/trade/ExpandedChartTradeControls";
 import { useOrders } from "@/lib/useOrders";
 import type { OptionChainEntry } from "@/lib/apiClient";
 
@@ -402,13 +403,15 @@ function ChartGrid({ symbol }: { symbol: string }) {
   );
 }
 
+type ChartSlot = HTMLDivElement & { moveBefore?: (node: Node, reference: Node | null) => void };
+
 export function TradingChart({
   symbol, price, mode, onModeChange, selectedOption, orders,
 }: {
   symbol: string;
   price?: number;
   // Everything below is optional and only used by the maximize overlay's
-  // floating Buy/Sell (see MaximizedChartOverlay) — every existing call
+  // floating Buy/Sell — every existing call
   // site that doesn't pass these still renders exactly as before, just
   // without a working Buy/Sell button while maximized (the maximize
   // button itself still always renders). The trade page (Index.tsx) is
@@ -420,22 +423,52 @@ export function TradingChart({
   orders?: ReturnType<typeof useOrders>;
 }) {
   const [maximized, setMaximized] = useState(false);
+  const normalChartSlot = useRef<ChartSlot>(null);
+  const expandedChartSlot = useRef<ChartSlot>(null);
+  const maximizeButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const [chartHost] = useState(() => {
+    // An ordinary appendChild/portal-target change reloads an iframe. A
+    // state-preserving DOM move keeps the same widget, history and drawing
+    // state. Keep the existing independent overlay on older browsers.
+    if (typeof document === "undefined" || typeof (Element.prototype as ChartSlot).moveBefore !== "function") return null;
+    const host = document.createElement("div");
+    host.className = "flex flex-1 min-h-0 flex-col";
+    return host;
+  });
 
-  // Esc closes the maximized overlay, same convention as the native
-  // Fullscreen API this stands in for (see TradingChart's own file-level
-  // comment on why it can't just use that API directly — TradingView's
-  // embed widget's own fullscreen button targets its iframe, which would
-  // hide our floating buttons entirely).
+  useLayoutEffect(() => {
+    const normal = normalChartSlot.current;
+    if (chartHost && normal && !chartHost.parentNode) normal.appendChild(chartHost);
+  }, [chartHost]);
+
+  useLayoutEffect(() => {
+    if (!maximized) return;
+    const expanded = expandedChartSlot.current;
+    if (chartHost && expanded) expanded.moveBefore?.(chartHost, null);
+    closeButton.current?.focus();
+  }, [chartHost, maximized]);
+
+  const closeMaximized = useCallback(() => {
+    // Move it back while both slots are still connected. Unmounting the
+    // overlay first would destroy the iframe's browsing context.
+    const normal = normalChartSlot.current;
+    if (chartHost && normal && chartHost.parentNode !== normal) normal.moveBefore?.(chartHost, null);
+    setMaximized(false);
+    maximizeButton.current?.focus();
+  }, [chartHost]);
+
   useEffect(() => {
     if (!maximized) return;
-    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setMaximized(false); };
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) closeMaximized(); };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [maximized]);
+  }, [maximized, closeMaximized]);
 
   return (
     <div className="glass rounded-b-xl rounded-t-none flex flex-col h-full overflow-hidden relative">
       <Button
+        ref={maximizeButton}
         variant="outline"
         size="icon"
         className="absolute top-2 right-2 z-10 h-7 w-7 glass-strong"
@@ -444,95 +477,28 @@ export function TradingChart({
       >
         <Maximize2 className="h-3.5 w-3.5" />
       </Button>
-      <ChartGrid symbol={symbol} />
+      <div ref={normalChartSlot} className="flex flex-1 min-h-0 flex-col">
+        {!chartHost && <ChartGrid symbol={symbol} />}
+      </div>
+      {chartHost && createPortal(<ChartGrid symbol={symbol} />, chartHost)}
       {maximized && createPortal(
-        <MaximizedChartOverlay
-          symbol={symbol}
-          price={price ?? 0}
-          mode={mode}
-          onModeChange={onModeChange}
-          selectedOption={selectedOption}
-          orders={orders}
-          onClose={() => setMaximized(false)}
-        />,
+        <div className="fixed inset-0 z-[100] bg-background flex flex-col">
+          <div className="flex items-center justify-between px-3 py-2 border-b border-border/50 glass-strong">
+            <span className="text-sm font-semibold">{symbol}</span>
+            <Button ref={closeButton} variant="ghost" size="icon" className="h-7 w-7" title="Exit maximized view (Esc)" onClick={closeMaximized}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div ref={expandedChartSlot} className="flex-1 min-h-0 relative flex flex-col">
+            {!chartHost && <ChartGrid symbol={symbol} />}
+            {orders && <ExpandedChartTradeControls
+              symbol={symbol} price={price ?? 0} mode={mode} onModeChange={onModeChange}
+              selectedOption={selectedOption} orders={orders}
+            />}
+          </div>
+        </div>,
         document.body
       )}
-    </div>
-  );
-}
-
-// MaximizedChartOverlay fills the viewport (an app-level stand-in for
-// native fullscreen — see TradingChart's doc comment) with the chart and a
-// floating Buy/Sell pill pair docked bottom-right, matching the reference
-// trading-terminal screenshots this was built from. Tapping Buy or Sell
-// opens the real TradePanel (the same order-entry logic the non-maximized
-// layout already uses, not a reimplementation) as a floating card
-// preselected to that side; closing it returns to just the chart +
-// buttons, not back out of maximize.
-function MaximizedChartOverlay({
-  symbol, price, mode, onModeChange, selectedOption, orders, onClose,
-}: {
-  symbol: string;
-  price: number;
-  mode?: MarketMode;
-  onModeChange?: (mode: MarketMode) => void;
-  selectedOption?: OptionChainEntry | null;
-  orders?: ReturnType<typeof useOrders>;
-  onClose: () => void;
-}) {
-  const [openSide, setOpenSide] = useState<Side | null>(null);
-  const canTrade = orders !== undefined;
-
-  return (
-    <div className="fixed inset-0 z-[100] bg-background flex flex-col">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border/50 glass-strong">
-        <span className="text-sm font-semibold">{symbol}</span>
-        <Button variant="ghost" size="icon" className="h-7 w-7" title="Exit maximized view (Esc)" onClick={onClose}>
-          <X className="h-4 w-4" />
-        </Button>
-      </div>
-      <div className="flex-1 min-h-0 relative flex flex-col">
-        <ChartGrid symbol={symbol} />
-
-        {canTrade && (
-          <div className="absolute top-14 right-20 z-10 flex flex-col items-end gap-2">
-            <div className="flex gap-2">
-              <Button
-                onClick={() => setOpenSide(openSide === "buy" ? null : "buy")}
-                className="bg-gradient-buy text-buy-foreground hover:shadow-glow-buy h-11 px-6 font-bold shadow-lg"
-              >
-                Buy
-              </Button>
-              <Button
-                onClick={() => setOpenSide(openSide === "sell" ? null : "sell")}
-                variant="destructive"
-                className="h-11 px-6 font-bold shadow-lg"
-              >
-                Sell
-              </Button>
-            </div>
-            {openSide && (
-              <div className="glass-strong rounded-xl border border-border/50 shadow-xl w-[320px] max-h-[70vh] overflow-y-auto">
-                <div className="flex items-center justify-between px-3 py-2 border-b border-border/40">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Place Order</span>
-                  <button onClick={() => setOpenSide(null)} className="text-muted-foreground hover:text-foreground">
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <TradePanel
-                  symbol={symbol}
-                  price={price}
-                  selectedOption={selectedOption}
-                  mode={mode}
-                  onModeChange={onModeChange}
-                  orders={orders!}
-                  initialSide={openSide}
-                />
-              </div>
-            )}
-          </div>
-        )}
-      </div>
     </div>
   );
 }
