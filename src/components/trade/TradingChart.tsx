@@ -252,6 +252,7 @@ function ChartPane({ symbol, timeframe }: { symbol: string; timeframe: string })
       // containerId/useId above), not because tv.js can't take an id.
       container,
       disabled_features: [
+        "header_fullscreen_button", // Keep the app overlay with Buy/Sell as the expand control.
         "header_compare",
         "compare_symbol",
         "header_symbol_search",
