@@ -10,7 +10,8 @@ vi.mock("@/lib/useMarkets", () => ({ useMarket: (symbol: string) => ({
 }) }));
 vi.mock("@/lib/useLivePrice", () => ({ useLivePrice: () => 100 }));
 vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => null }));
-vi.mock("@/lib/useTicker", () => ({ useTicker: () => null }));
+const ticker = vi.hoisted(() => ({ quantity: null as string | null }));
+vi.mock("@/lib/useTicker", () => ({ useTicker: () => ({ openInterestQuantity: ticker.quantity }) }));
 
 function header(symbol: string) {
   return <MemoryRouter><TooltipProvider><MarketHeader symbol={symbol} /></TooltipProvider></MemoryRouter>;
@@ -31,3 +32,18 @@ it("uses readable text for Perp and preserves the neutral Spot badge", () => {
   rerender(header("BTC-BI2XUSD"));
   expect(screen.getByText("spot", { exact: true })).toHaveClass("text-muted-foreground", "bg-muted/40");
 });
+
+it.each([["0", "0 BTC"], ["1.25000001", "1.25000001 BTC"]])(
+  "shows the reported Futures base quantity %s without requiring a mark price",
+  (quantity, expected) => {
+    ticker.quantity = quantity;
+    try {
+      const { rerender } = render(header("BTC-PERP"));
+      expect(screen.getByText("Open Interest").parentElement).toHaveTextContent(expected);
+      rerender(header("BTC-BI2XUSD"));
+      expect(screen.queryByText("Open Interest")).not.toBeInTheDocument();
+    } finally {
+      ticker.quantity = null;
+    }
+  },
+);

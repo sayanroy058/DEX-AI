@@ -203,6 +203,7 @@ export function getDepth(symbol: string, market: string, levels = 20, opts?: Pic
 // useIndexPrice for that). indexPrice/fundingRatePct/maintenanceMarginRatePct
 // are only present for FUTURES.
 export type TickerResponse = {
+  openInterestQuantity?: string;
   symbol: string;
   market: string;
   bestBid: string;

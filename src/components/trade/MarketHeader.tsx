@@ -98,7 +98,11 @@ export function MarketHeader({ symbol, calculatorOpen, onToggleCalculator, onRes
         </div>
       </div>
 
-      {market.category === "perp" && <Stat label="Open Interest" value="Unavailable" />}
+      {market.category === "perp" && (
+        <Stat label="Open Interest" value={
+          ticker?.openInterestQuantity != null ? `${ticker.openInterestQuantity} ${market.base}` : "Unavailable"
+        } />
+      )}
       {fundingPct !== undefined && (
         <Stat
           label="Funding"

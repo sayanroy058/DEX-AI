@@ -17,6 +17,7 @@ import { wsClient, WSTicker } from "./wsClient";
 // fetch, and a slow poll that pauses while the WS feed is delivering).
 
 export type Ticker = {
+  openInterestQuantity: string | null;
   bestBid: number;
   bestAsk: number;
   midPrice: number;
@@ -50,9 +51,17 @@ function numOrNull(s: string | undefined): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+// Keep decimal base quantities exact (including an authoritative zero).
+function openInterest(s: string | undefined): string | null {
+  return typeof s === "string" && /^\d+(?:\.\d+)?$/.test(s) ? s : null;
+}
+
+const INTEREST_MAX_AGE_MS = 20_000;
+
 // Convert a TICKER WS frame entry (strings) into this hook's numeric shape.
 function fromWSTicker(t: WSTicker): Ticker {
   return {
+    openInterestQuantity: openInterest(t.openInterestQuantity),
     bestBid: num(t.bestBid),
     bestAsk: num(t.bestAsk),
     midPrice: num(t.midPrice),
@@ -68,6 +77,7 @@ function fromWSTicker(t: WSTicker): Ticker {
 
 function fromREST(res: Awaited<ReturnType<typeof getTicker>>): Ticker {
   return {
+    openInterestQuantity: openInterest(res.openInterestQuantity),
     bestBid: num(res.bestBid),
     bestAsk: num(res.bestAsk),
     midPrice: num(res.midPrice),
@@ -82,8 +92,12 @@ function fromREST(res: Awaited<ReturnType<typeof getTicker>>): Ticker {
 }
 
 async function fetchTicker(symbol: string, market: string): Promise<void> {
+  const k = key(symbol, market);
+  const start = Date.now();
   const res = await getTicker(symbol, market);
-  cache.set(key(symbol, market), { ...fromREST(res), ts: Date.now() });
+  // An HTTP bootstrap already in flight must not overwrite a newer WS frame.
+  if ((cache.get(k)?.ts ?? -1) > start) return;
+  cache.set(k, { ...fromREST(res), ts: Date.now() });
 }
 
 // Fallback cadence. While the WS feed is delivering, the poll does nothing —
@@ -101,7 +115,9 @@ function fromCache(symbol: string, market: string): Ticker | null {
 /** True when the shared WS ticker store already has fresh data for this
  *  symbol/market — used to suspend the HTTP fallback poll. */
 function wsHasTicker(symbol: string, market: string): boolean {
-  return wsClient.getStatus() === "open" && wsClient.getTickers().has(`${symbol}|${market}`);
+  const receivedAt = wsClient.getTickers().get(`${symbol}|${market}`)?.receivedAt;
+  return wsClient.getStatus() === "open" && receivedAt !== undefined &&
+    Date.now() - receivedAt < FALLBACK_POLL_MS;
 }
 
 /**
@@ -113,9 +129,11 @@ function wsHasTicker(symbol: string, market: string): boolean {
  */
 export function useTicker(symbol: string | undefined, market: string | undefined): Ticker | null {
   const cacheKey = symbol && market ? key(symbol, market) : undefined;
-  const [tick, setTick] = useState<Ticker | null>(() =>
-    symbol && market ? fromCache(symbol, market) : null
-  );
+  const [selected, setSelected] = useState<{ key: string; ticker: Ticker } | null>(() => {
+    const ticker = symbol && market ? fromCache(symbol, market) : null;
+    return cacheKey && ticker ? { key: cacheKey, ticker } : null;
+  });
+  const tick = selected?.key === cacheKey ? selected?.ticker ?? null : null;
 
   const keyRef = useRef(cacheKey);
   keyRef.current = cacheKey;
@@ -123,15 +141,18 @@ export function useTicker(symbol: string | undefined, market: string | undefined
   // WS-driven updates: fires on every 1s TICKER frame.
   useEffect(() => {
     if (!symbol || !market) {
-      setTick(null);
+      setSelected(null);
       return;
     }
     const applyFromStore = (store: Map<string, WSTicker>) => {
       const t = store.get(`${symbol}|${market}`);
       if (!t) return;
+      const k = key(symbol, market);
+      const ts = t.receivedAt ?? 0;
+      if (ts < Date.now() - FALLBACK_POLL_MS || ts < (cache.get(k)?.ts ?? 0)) return;
       const converted = fromWSTicker(t);
-      cache.set(key(symbol, market), { ...converted, ts: Date.now() });
-      if (keyRef.current === key(symbol, market)) setTick(converted);
+      cache.set(k, { ...converted, ts });
+      if (keyRef.current === k) setSelected({ key: k, ticker: converted });
     };
     return wsClient.subscribeTickers(applyFromStore);
   }, [symbol, market]);
@@ -160,7 +181,7 @@ export function useTicker(symbol: string | undefined, market: string | undefined
       }
       if (cancelled || keyRef.current !== k) return;
       const t = fromCache(symbol, market);
-      if (t) setTick(t);
+      if (t) setSelected({ key: k, ticker: t });
     };
 
     void fetchAndApply();
@@ -174,5 +195,18 @@ export function useTicker(symbol: string | undefined, market: string | undefined
     };
   }, [symbol, market]);
 
+  useEffect(() => {
+    if (!cacheKey || !tick || tick.openInterestQuantity === null) return;
+    const ts = cache.get(cacheKey)?.ts ?? 0;
+    const timer = setTimeout(() => {
+      setSelected(previous => previous?.key === cacheKey && previous.ticker === tick
+        ? { key: cacheKey, ticker: { ...tick, openInterestQuantity: null } } : previous);
+    }, Math.max(0, ts + INTEREST_MAX_AGE_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [cacheKey, tick]);
+
+  if (tick && cacheKey && Date.now() - (cache.get(cacheKey)?.ts ?? 0) >= INTEREST_MAX_AGE_MS) {
+    return { ...tick, openInterestQuantity: null };
+  }
   return tick;
 }

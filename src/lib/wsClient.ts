@@ -27,6 +27,8 @@ export type WSFunding = {
   payment: string;
 };
 export type WSTicker = {
+  openInterestQuantity?: string;
+  receivedAt?: number; // local receipt time, not supplied by the server
   symbol: string;
   market: string;
   bestBid: string;
@@ -205,8 +207,9 @@ class WSClient {
         // Periodic snapshot frame: merge into the shared store and notify.
         // Deliberately NOT sequence-checked — it carries no per-symbol
         // sequence number, and a late frame is still fresh market data.
+        const receivedAt = Date.now();
         for (const t of evt.tickers) {
-          if (t.symbol && t.market) this.tickers.set(`${t.symbol}|${t.market}`, t);
+          if (t.symbol && t.market) this.tickers.set(`${t.symbol}|${t.market}`, { ...t, receivedAt });
         }
         this.tickListeners.forEach((l) => l(this.tickers));
         return;
