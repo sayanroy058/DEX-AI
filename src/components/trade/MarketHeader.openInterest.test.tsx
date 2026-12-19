@@ -23,3 +23,11 @@ it("does not display a fixture as live open interest and doesn't show the metric
   rerender(header("BTC-BI2XUSD"));
   expect(screen.queryByText("Open Interest")).not.toBeInTheDocument();
 });
+
+it("uses readable text for Perp and preserves the neutral Spot badge", () => {
+  const { rerender } = render(header("BTC-PERP"));
+  expect(screen.getByText("perp", { exact: true })).toHaveClass("text-foreground", "bg-secondary/20");
+  expect(screen.getByText("perp", { exact: true })).not.toHaveClass("text-secondary");
+  rerender(header("BTC-BI2XUSD"));
+  expect(screen.getByText("spot", { exact: true })).toHaveClass("text-muted-foreground", "bg-muted/40");
+});

@@ -74,7 +74,7 @@ export function MarketHeader({ symbol, calculatorOpen, onToggleCalculator, onRes
         <div>
           <div className="font-bold text-sm flex items-center gap-1.5">
             {market.symbol}
-            <span className={cn(MARKET_BADGE, market.category === "spot" ? NEUTRAL_MARKET_BADGE : "bg-secondary/20 text-secondary")}>
+            <span className={cn(MARKET_BADGE, market.category === "spot" ? NEUTRAL_MARKET_BADGE : market.category === "perp" ? "bg-secondary/20 text-foreground" : "bg-secondary/20 text-secondary")}>
               {market.category}
             </span>
             <span className={cn(MARKET_BADGE, NEUTRAL_MARKET_BADGE)}>{market.asset}</span>
