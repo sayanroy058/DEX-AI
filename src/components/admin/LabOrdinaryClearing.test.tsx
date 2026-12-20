@@ -49,6 +49,7 @@ describe("ordinary Futures clearing in the admin Fee Control route", () => {
     read.mockImplementation(async () => Response.json(fixtures));
     vi.stubGlobal("fetch", read);
     vi.stubEnv("VITE_BITDX_ISOLATED_LAB_ADMIN", "1");
+    vi.stubEnv("VITE_BITDX_ISOLATED_LAB_TREASURY_ALLOCATE", "0");
     vi.stubEnv("VITE_AUTH_API_URL", apiOrigin);
     using("Super Admin");
   });
@@ -90,6 +91,7 @@ describe("ordinary Futures clearing in the admin Fee Control route", () => {
     expect(screen.queryByRole("heading", { name: "Ordinary Futures Clearing" })).not.toBeInTheDocument();
     disabled.unmount();
     vi.stubEnv("VITE_BITDX_ISOLATED_LAB_ADMIN", "1");
+    vi.stubEnv("VITE_BITDX_ISOLATED_LAB_TREASURY_ALLOCATE", "0");
     vi.stubEnv("VITE_AUTH_API_URL", "https://example.invalid");
     const remote = page();
     expect(screen.queryByRole("heading", { name: "Ordinary Futures Clearing" })).not.toBeInTheDocument();
