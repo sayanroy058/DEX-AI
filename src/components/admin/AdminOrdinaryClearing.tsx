@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { AdminTreasuryAllocation } from "@/components/admin/AdminTreasuryAllocation";
+import { adminTreasuryStorageScope } from "@/lib/adminTreasuryAllocationApi";
 import { OrdinaryClearingSnapshotPanel } from "@/components/admin/OrdinaryClearingSnapshotPanel";
 import { canViewAdminOrdinaryClearing, readAdminOrdinaryClearing } from "@/lib/adminOrdinaryClearingApi";
 
@@ -20,6 +22,10 @@ export function AdminOrdinaryClearing() {
     };
   }, []);
   if (!canViewAdminOrdinaryClearing()) return null;
-  // This renderer has no Treasury action, write transport, or lab behavior.
-  return <OrdinaryClearingSnapshotPanel key={sessionRevision} label="Read-only" load={readAdminOrdinaryClearing} />;
+  const treasuryScope = import.meta.env.VITE_FUTURES_V2_ORDINARY_CLEARING_ADMIN_TREASURY_ENABLED === "true"
+    ? adminTreasuryStorageScope() : null;
+  return <OrdinaryClearingSnapshotPanel key={sessionRevision} label="Read-only" load={readAdminOrdinaryClearing}
+    afterSnapshot={treasuryScope
+      ? (rows, refresh) => <AdminTreasuryAllocation key={treasuryScope} scope={treasuryScope} rows={rows} refresh={refresh} />
+      : undefined} />;
 }

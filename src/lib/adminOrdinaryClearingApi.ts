@@ -3,7 +3,7 @@ import {
   decodeOrdinaryClearingResponse, ORDINARY_CLEARING_PATH, OrdinaryClearingError,
 } from "@/lib/ordinaryClearingSnapshot";
 
-function configuredApiBase() {
+export function configuredClearingApiBase() {
   if (!import.meta.env.PROD || import.meta.env.VITE_FUTURES_V2_ORDINARY_CLEARING_ADMIN_READ_ENABLED !== "true") return null;
   const base = import.meta.env.VITE_AUTH_API_URL;
   if (!base) return null;
@@ -17,13 +17,13 @@ function configuredApiBase() {
 }
 
 export function canViewAdminOrdinaryClearing() {
-  if (!configuredApiBase()) return false;
+  if (!configuredClearingApiBase()) return false;
   const session = getSession();
   return Boolean(session?.token && session.user?.role === "Super Admin");
 }
 
 export async function readAdminOrdinaryClearing(signal: AbortSignal) {
-  const base = configuredApiBase();
+  const base = configuredClearingApiBase();
   if (!base) throw new OrdinaryClearingError(404, "The clearing view is disabled for this build.");
   const session = getSession();
   if (!session?.token) throw new OrdinaryClearingError(401, "Sign in to the admin panel again.");

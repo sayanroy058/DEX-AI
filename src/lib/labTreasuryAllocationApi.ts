@@ -2,13 +2,10 @@ import { authHeader, getSession } from "@/lib/Auth";
 import { isolatedLabAdminApiOrigin } from "@/lib/labProfitCapApi";
 import { canViewOrdinaryClearing, ORDINARY_CLEARING_PATH } from "@/lib/labOrdinaryClearingApi";
 
-const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const contract = /^[A-Z0-9][A-Z0-9_-]{0,63}$/;
+import { isTreasuryIntent, type TreasuryIntent, type TreasuryReceipt } from "@/lib/treasuryAllocation";
+export { exactTreasuryAmount, isTreasuryIntent, type TreasuryIntent, type TreasuryReceipt } from "@/lib/treasuryAllocation";
+
 const definite = new Set([400, 401, 403, 404, 405, 409]);
-
-export type TreasuryIntent = { requestId: string; symbol: string; amount: string };
-export type TreasuryReceipt = TreasuryIntent & { status: "allocated"; replayed: boolean };
-
 export class TreasuryAllocationError extends Error {
   constructor(public status: number, message: string) { super(message); }
   get definite() { return definite.has(this.status); }
@@ -17,22 +14,6 @@ export class TreasuryAllocationError extends Error {
 export function canAllocateLabTreasury() {
   return import.meta.env.DEV && import.meta.env.VITE_BITDX_ISOLATED_LAB_TREASURY_ALLOCATE === "1" &&
     canViewOrdinaryClearing();
-}
-
-export function exactTreasuryAmount(input: string) {
-  if (!/^(?:0|[1-9]\d{0,12})(?:\.\d{1,6})?$/.test(input)) return null;
-  const [whole, fraction = ""] = input.split(".");
-  const raw = BigInt(whole + fraction.padEnd(6, "0"));
-  if (raw <= 0n || raw > 9_223_372_036_854_775_807n) return null;
-  return `${whole}.${fraction.padEnd(6, "0")}`;
-}
-
-export function isTreasuryIntent(value: unknown): value is TreasuryIntent {
-  if (!value || typeof value !== "object") return false;
-  const v = value as Record<string, unknown>;
-  return typeof v.requestId === "string" && uuidV4.test(v.requestId) &&
-    typeof v.symbol === "string" && contract.test(v.symbol) &&
-    typeof v.amount === "string" && exactTreasuryAmount(v.amount) === v.amount;
 }
 
 // Never persist a bearer or other credential. Only a scoped, immutable
