@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Percent, Save } from "lucide-react";
 import { AdminLayout } from "@/components/admin/AdminLayout";
+import { AdminOrdinaryClearing } from "@/components/admin/AdminOrdinaryClearing";
 import { LabOrdinaryClearing } from "@/components/admin/LabOrdinaryClearing";
 import { LabProfitCapControl } from "@/components/admin/LabProfitCapControl";
 import { Button } from "@/components/ui/button";
@@ -115,6 +116,7 @@ export default function AdminFeeControl() {
 
         {import.meta.env.DEV && <LabProfitCapControl />}
         {import.meta.env.DEV && <LabOrdinaryClearing />}
+        {import.meta.env.PROD && import.meta.env.VITE_FUTURES_V2_ORDINARY_CLEARING_ADMIN_READ_ENABLED === "true" && <AdminOrdinaryClearing />}
 
         {error && (
           <div className="glass rounded-lg p-3 text-sm text-sell border border-sell/30">{error}</div>

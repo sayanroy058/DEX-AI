@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { OrdinaryClearingRow } from "@/lib/labOrdinaryClearingApi";
+import type { OrdinaryClearingRow } from "@/lib/ordinaryClearingSnapshot";
 import {
   allocateLabTreasury, canAllocateLabTreasury, exactTreasuryAmount, isTreasuryIntent,
   treasuryIntentStorageKey, TreasuryAllocationError, type TreasuryIntent, type TreasuryReceipt,

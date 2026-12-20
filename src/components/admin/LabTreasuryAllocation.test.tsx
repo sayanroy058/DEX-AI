@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LabTreasuryAllocation } from "./LabTreasuryAllocation";
 import { clearSession, setSession } from "@/lib/Auth";
-import type { OrdinaryClearingRow } from "@/lib/labOrdinaryClearingApi";
+import type { OrdinaryClearingRow } from "@/lib/ordinaryClearingSnapshot";
 import { exactTreasuryAmount, treasuryIntentStorageKey } from "@/lib/labTreasuryAllocationApi";
 
 const rows: OrdinaryClearingRow[] = [
