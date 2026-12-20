@@ -87,7 +87,9 @@ function LocalLabProfitCapControl() {
       if (pending.current === c && !c.signal.aborted) {
         retry.current = null;
         accept(next);
-        setSuccess("Saved for future lab incidents. Existing incidents are unchanged.");
+        setSuccess(next.symbol
+          ? `Saved for future ${next.symbol} settlement windows. Existing windows are unchanged.`
+          : "Saved for future lab incidents. Existing incidents are unchanged.");
       }
     } catch (err) {
       if (!c.signal.aborted) {
@@ -105,8 +107,9 @@ function LocalLabProfitCapControl() {
       <h2 className="font-semibold">Eligible-profit recovery cap (isolated lab)</h2>
       <p className="text-sm text-muted-foreground">
         Maximum share of eligible positive profit that can be applied to a trading deficit.
-        Applies to future lab incidents only. Saving a cap does not enable recovery.
+        {policy?.symbol ? "Applies to future settlement windows only." : "Applies to future lab incidents only."} Saving a cap does not enable recovery.
       </p>
+      {policy?.symbol && <p className="text-sm">Contract: {policy.symbol}</p>}
       {policy && ( <p className="text-xs text-muted-foreground">Policy version {policy.version} · {policy.enabled ? "Enabled" : "Disabled"}</p>)}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {success && <p role="status" className="text-sm">{success}</p>}

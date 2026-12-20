@@ -19,7 +19,7 @@ export function isolatedLabAdminApiOrigin() {
   }
 }
 
-export type LabProfitCap = { version: number; enabled: boolean; capRate: string };
+export type LabProfitCap = { version: number; enabled: boolean; capRate: string; symbol?: string };
 
 export class LabProfitCapError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -61,7 +61,8 @@ async function requestLabProfitCap(method: "GET" | "PUT", body?: object, signal?
   }
   const result: LabProfitCap = await response.json();
   if (!result || !Number.isSafeInteger(result.version) || result.version < 1 ||
-    typeof result.enabled !== "boolean" || typeof result.capRate !== "string" || capRateToPercent(result.capRate) === null) {
+    typeof result.enabled !== "boolean" || typeof result.capRate !== "string" || capRateToPercent(result.capRate) === null ||
+    (result.symbol !== undefined && (typeof result.symbol !== "string" || !/^[A-Z0-9][A-Z0-9_-]{0,63}$/.test(result.symbol)))) {
     throw new LabProfitCapError(500, "The isolated lab returned an invalid policy response.");
   }
   return result;

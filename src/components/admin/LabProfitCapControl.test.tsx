@@ -33,6 +33,16 @@ describe("isolated lab recovery cap", () => {
     expect(routes.write).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the exact contract and scopes changes to future windows", async () => {
+    routes.read.mockResolvedValue({ version: 1, enabled: false, capRate: "0.20", symbol: "BTC-PERP" });
+    routes.write.mockResolvedValue({ version: 2, enabled: false, capRate: "0.25", symbol: "BTC-PERP" });
+    render(<LabProfitCapControl />);
+    expect(await screen.findByText("Contract: BTC-PERP")).toBeInTheDocument();
+    fireEvent.change(screen.getByDisplayValue("20"), { target: { value: "25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save lab cap" }));
+    expect(await screen.findByText("Saved for future BTC-PERP settlement windows. Existing windows are unchanged.")).toBeInTheDocument();
+  });
+
   it("disables invalid percent and an ordinary or denied account can't write", async () => {
     routes.read.mockRejectedValueOnce(Object.assign(new Error("Only an isolated lab Super Admin can manage this cap."), { status: 403 }));
     const view = render(<LabProfitCapControl />);
