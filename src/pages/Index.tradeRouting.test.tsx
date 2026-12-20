@@ -9,6 +9,7 @@ import Index from "./Index";
 const fixture = vi.hoisted(() => ({
   place: vi.fn(async (_order: unknown) => ({ orderId: "mock-order", status: "OPEN", filled: "0" })),
   getSpotFeeQuote: vi.fn(),
+  getFuturesFeeQuote: vi.fn(),
   useSpotMetadata: false,
   livePrice: 100,
   withDepth: false,
@@ -26,6 +27,7 @@ vi.mock("@/lib/account", () => ({ useAccount: () => "test-account" }));
 vi.mock("@/lib/apiClient", async (load) => ({
   ...await load<typeof import("@/lib/apiClient")>(),
   getSpotFeeQuote: fixture.getSpotFeeQuote,
+  getFuturesFeeQuote: fixture.getFuturesFeeQuote,
 }));
 vi.mock("@/lib/useWallet", () => ({
   useWallet: () => ({
@@ -101,6 +103,10 @@ describe("trade ticket instrument routing", () => {
     fixture.getSpotFeeQuote.mockReset().mockResolvedValue({
       accountId: "test-account", makerRate: "0.001", takerRate: "0.002",
     });
+    fixture.getFuturesFeeQuote.mockReset().mockImplementation(async (symbol: string) => ({
+      accountId: "test-account", symbol, makerRate: "0", takerRate: "0",
+      liquidationRate: "0.02", maintenanceMarginRate: "0.005", isolatedTriggerPolicy: "maintenance-only",
+    }));
     fixture.useSpotMetadata = false;
     fixture.livePrice = 100;
     fixture.withDepth = false;
@@ -116,6 +122,7 @@ describe("trade ticket instrument routing", () => {
     const page = () => <MemoryRouter initialEntries={[url]}><TooltipProvider><Index /></TooltipProvider></MemoryRouter>;
     const { rerender } = render(page());
     if (mode === "Spot") await waitFor(() => expect(fixture.getSpotFeeQuote).toHaveBeenCalled());
+    else await waitFor(() => expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeEnabled());
     const price = screen.getByRole("textbox", { name: "Order price" });
     const amount = screen.getByRole("textbox", { name: "Custom order size" });
     fireEvent.change(amount, { target: { value: "35.25" } });

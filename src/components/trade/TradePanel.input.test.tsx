@@ -9,10 +9,10 @@ vi.mock("@/lib/useWallet", () => ({ useWallet: () => ({ connected: true, userId:
 const feeFixture = vi.hoisted(() => ({ rate: "0", available: 1000 }));
 vi.mock("@/lib/useMarketMetadata", () => ({ useMarketMetadata: () => ({ symbol: "BI2X-BI2XUSD", market: "SPOT", displaySymbol: "BI2X-BI2XUSD", maxPrice: "1000", maxQuantity: "100000", minNotional: "0.1", enabledOrderTypes: ["LIMIT", "MARKET"], quoteCurrency: "BI2XUSD", takerFeePct: feeFixture.rate, lotSize: "0.001", tickSize: "0.01", maxLeverage: 10, maintenanceMarginRatePct: "0.5" }) }));
 vi.mock("@/lib/useIndexPrice", () => ({ useIndexPrice: () => ({ base: "BI2X", fresh: true, lastPrice: 100 }) }));
-const { getSpotFeeQuote, getSpotBuyQuote } = vi.hoisted(() => ({ getSpotFeeQuote: vi.fn(), getSpotBuyQuote: vi.fn() }));
+const { getSpotFeeQuote, getSpotBuyQuote, getFuturesFeeQuote } = vi.hoisted(() => ({ getSpotFeeQuote: vi.fn(), getSpotBuyQuote: vi.fn(), getFuturesFeeQuote: vi.fn() }));
 vi.mock("@/lib/apiClient", async (original) => ({
   ...await original<typeof import("@/lib/apiClient")>(),
-  getSpotFeeQuote, getSpotBuyQuote,
+  getSpotFeeQuote, getSpotBuyQuote, getFuturesFeeQuote,
 }));
 beforeEach(() => {
   feeFixture.available = 1000;
@@ -21,26 +21,31 @@ beforeEach(() => {
     mode: "budget", accountId: "spot-user", bestAsk: "100", maxSpend,
     qty: "0.993", orderValue: "99.3", fee: "0.1986", reserved: "99.89608",
   }));
+  getFuturesFeeQuote.mockReset().mockImplementation(async (symbol: string) => ({
+    accountId: "spot-user", symbol, makerRate: "0", takerRate: (Number(feeFixture.rate) / 100).toString(),
+    liquidationRate: "0.02", maintenanceMarginRate: "0.005", isolatedTriggerPolicy: "maintenance-only",
+  }));
   getSpotFeeQuote.mockReset();
   getSpotFeeQuote.mockResolvedValue({ accountId: "spot-user", makerRate: "0.0016", takerRate: "0.0032" });
 });
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 describe("trade order inputs", () => {
-  it("shows exactly four fee decimals in Futures", () => {
+  it("shows exactly four fee decimals in Futures", async () => {
     const mode = "futures", symbol = "BI2X-PERP";
     feeFixture.rate = "0.01";
     try {
       const trade = () => <TooltipProvider><TradePanel symbol={symbol} price={100} mode={mode} orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>;
       const { unmount } = render(trade());
-      const feeRow = screen.getByText("Est. fee").parentElement;
+      await waitFor(() => expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeEnabled());
+      const feeRow = screen.getByText("Est. opening fee").parentElement;
       fireEvent.change(screen.getByRole("textbox", { name: "Custom order size" }), { target: { value: "1.23" } });
-      expect(feeRow?.textContent).toMatch(/^Est\. fee\$\d+\.\d{4}$/);
-      expect(feeRow?.textContent).not.toBe("Est. fee$0.0000");
+      expect(feeRow?.textContent).toMatch(/^Est\. opening fee\$\d+\.\d{4}$/);
+      expect(feeRow?.textContent).not.toBe("Est. opening fee$0.0000");
       feeFixture.rate = "0";
       unmount();
       render(trade());
-      expect(screen.getByText("Est. fee").parentElement?.textContent).toBe("Est. fee$0.0000");
+      await waitFor(() => expect(screen.getByText("Est. opening fee").parentElement?.textContent).toBe("Est. opening fee$0.0000"));
     } finally {
       feeFixture.rate = "0";
     }
@@ -210,16 +215,16 @@ describe("trade order inputs", () => {
     }
   });
 
-  it("uses the index for a market liquidation estimate when the order book has no price", () => {
+  it("uses the index for a market liquidation estimate when the order book has no price", async () => {
     render(<TooltipProvider><TradePanel symbol="BI2X-PERP" price={0} mode="futures" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
     expect(screen.getByText(/Est\. liq\. price \(index\)/)).toBeInTheDocument();
-    expect(screen.getByText("$90.452")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("$90.452")).toBeInTheDocument());
   });
 
-  it("uses the entered limit price for the liquidation estimate", () => {
+  it("uses the entered limit price for the liquidation estimate", async () => {
     render(<TooltipProvider><TradePanel symbol="BI2X-PERP" price={100} mode="futures" orders={{} as ReturnType<typeof useOrders>} /></TooltipProvider>);
     fireEvent.change(screen.getByRole("textbox", { name: "Order price" }), { target: { value: "200" } });
-    expect(screen.getByText("$180.905")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("$180.905")).toBeInTheDocument());
   });
 });

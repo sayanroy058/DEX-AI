@@ -55,6 +55,21 @@ export function getSpotFeeQuote(signal?: AbortSignal) {
   return tradeReq<SpotFeeQuote>("/trade/spot-fees", { signal, cache: "no-store" });
 }
 
+export type FuturesFeeQuote = {
+  accountId: string;
+  symbol: string;
+  makerRate: string;
+  takerRate: string;
+  liquidationRate: string;
+  maintenanceMarginRate: string;
+  isolatedTriggerPolicy: "maintenance-only" | "fee-aware";
+};
+
+export function getFuturesFeeQuote(symbol: string, signal?: AbortSignal) {
+  const q = new URLSearchParams({ symbol });
+  return tradeReq<FuturesFeeQuote>(`/trade/futures-fees?${q}`, { signal, cache: "no-store" });
+}
+
 export type SpotBuyQuote = {
   mode?: "budget"; accountId: string; bestAsk: string; maxPrice?: string; maxSpend: string; qty: string;
   orderValue: string; fee: string; reserved: string;
