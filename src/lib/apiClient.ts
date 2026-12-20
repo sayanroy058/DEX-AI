@@ -55,6 +55,17 @@ export function getSpotFeeQuote(signal?: AbortSignal) {
   return tradeReq<SpotFeeQuote>("/trade/spot-fees", { signal, cache: "no-store" });
 }
 
+export type FuturesFeeLockPolicy = {
+  version: string;
+  enabled: boolean;
+  marginMode: "ISOLATED";
+  reserveRate: string;
+  reserveBasis: "entry-notional";
+  bankruptcyFeeRate: string;
+  bankruptcyFeeBasis: "entry-notional";
+  riskTriggerPolicy: "maintenance-only";
+};
+
 export type FuturesFeeQuote = {
   accountId: string;
   symbol: string;
@@ -63,6 +74,7 @@ export type FuturesFeeQuote = {
   liquidationRate: string;
   maintenanceMarginRate: string;
   isolatedTriggerPolicy: "maintenance-only" | "fee-aware";
+  feeLockPolicy?: FuturesFeeLockPolicy;
 };
 
 export function getFuturesFeeQuote(symbol: string, signal?: AbortSignal) {

@@ -19,6 +19,8 @@ import { useMarketMetadata } from "@/lib/useMarketMetadata";
 import { useIndexPrice } from "@/lib/useIndexPrice";
 import { useSpotFeeQuote } from "@/lib/useSpotFeeQuote";
 import { useFuturesFeeQuote } from "@/lib/useFuturesFeeQuote";
+import { lockedLimitEstimate } from "@/lib/lockedLimitEstimate";
+import { LockedLiquidationFee } from "./LockedLiquidationFee";
 import { useSpotBuyQuote } from "@/lib/useSpotBuyQuote";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
@@ -136,6 +138,9 @@ function TradeTicket({
     backendMarket?.market === "FUTURES" ? backendMarket.symbol : undefined,
   );
   const futuresFeeUnavailable = mode === "futures" && walletState.connected && !futuresFees.rates;
+  const feeLock = mode === "futures" && marginMode === "isolated" && !reduceOnly ? futuresFees.rates?.feeLock : null;
+  // A live indicative mark cannot enforce a fee-inclusive bound on a Market fill.
+  const feeLockMarketBlocked = !!feeLock && orderType === "market";
   const feeRate = mode === "spot" ? spotFees.rates?.taker ?? 0
     : isOptions ? optionsTakerFeePct / 100 : futuresFees.rates?.taker ?? Number(marketMetadata?.takerFeePct ?? 0) / 100;
   // Reserve the larger of maker/taker fees for limit orders. The engine
@@ -144,14 +149,15 @@ function TradeTicket({
     : futuresFees.rates?.maker ?? Number(marketMetadata?.makerFeePct ?? 0) / 100);
   const capFactor = orderType === "market" && side === "buy" ? 1 + Number(slippageBps) / 10000 : 1;
   const maxSpendable = isSpotBuy ? (isSpotMarketBuy ? BALANCE : spotFees.rates ? BALANCE / (1 + holdRate) : 0)
-    : mode === "futures" && !reduceOnly ? (futuresFeeUnavailable ? 0 : BALANCE / ((1 + holdRate * leverage) * capFactor))
+    : mode === "futures" && !reduceOnly ? (futuresFeeUnavailable || feeLockMarketBlocked ? 0
+      : BALANCE / ((1 + (holdRate + (feeLock?.reserveRate ?? 0)) * leverage) * capFactor))
     : BALANCE;
   const [marketConfirmOpen, setMarketConfirmOpen] = useState(false);
   const [leverageInput, setLeverageInput] = useState("10");
   const [isCustomLeverageOpen, setIsCustomLeverageOpen] = useState(false);
   const [sizePct, setSizePct] = useState(25);
   const [sizeIsManual, setSizeIsManual] = useState(false);
-  const sizeDecimals = isSpotMarketBuy ? 6 : isSpotSell ? 8 : 2;
+  const sizeDecimals = isSpotMarketBuy || feeLock ? 6 : isSpotSell ? 8 : 2;
   const availableRaw = Math.round(BALANCE * 1e6);
   const percentBudget = useCallback((percent: number) => Math.floor(availableRaw * percent / 100), [availableRaw]);
   const formatPercentSize = useCallback((percent: number) => isSpotMarketBuy
@@ -327,12 +333,22 @@ function TradeTicket({
   const quantityDecimals = incrementDecimals(quantityStep);
   const rawPositionSize = isSpotSell ? spendAmount : sizingPrice > 0 ? sizeUsd * effLeverage / sizingPrice : 0;
   const units = quantityStep > 0 ? rawPositionSize / quantityStep : 0;
+  const lockedSizing = feeLock && !feeLockMarketBlocked && marketMetadata?.market === "FUTURES" &&
+    marketMetadata.displaySymbol === symbol && marketMetadata.symbol === backendMarket?.symbol
+    ? lockedLimitEstimate({
+      wallet: BALANCE, percent: sizePct, desiredMargin: sizeIsManual ? sizeInput : undefined, price: limitPrice,
+      tickSize: marketMetadata.tickSize, lotSize: marketMetadata.lotSize,
+      maxQuantity: marketMetadata.maxQuantity, maxPrice: marketMetadata.maxPrice,
+      leverage: effLeverage, openingRate: holdRate, reserveRate: feeLock.reserveRate,
+    }) : null;
+  const feeLockInputUnavailable = !!feeLock && !lockedSizing;
   const positionSize = isSpotMarketBuy ? Number(spotOrderQuote?.qty ?? 0)
+    : feeLock ? Number(lockedSizing?.quantity ?? 0)
     : Number((Math.floor(units + Number.EPSILON * units) * quantityStep).toFixed(quantityDecimals));
   // The budget quote estimates fills from live asks. The engine derives
   // the actual quantity again when the order is matched.
-  const orderValue = isSpotMarketBuy ? Number(spotOrderQuote?.orderValue ?? 0) : positionSize * sizingPrice;
-  const margin = orderValue / effLeverage;
+  const orderValue = isSpotMarketBuy ? Number(spotOrderQuote?.orderValue ?? 0) : lockedSizing?.orderValue ?? positionSize * sizingPrice;
+  const margin = lockedSizing?.margin ?? orderValue / effLeverage;
   // The private quote carries the active engine policy. Never add the
   // liquidation fee simply because it is configured. Until an authorized
   // engine rollout changes that policy, its trigger remains maintenance-only.
@@ -363,10 +379,10 @@ function TradeTicket({
   // Limits can execute immediately or rest; show the same conservative
   // worst case used for margin plus fee sizing, with no upfront liq. fee.
   const fee = isSpotMarketBuy ? Number(spotOrderQuote?.fee ?? 0)
-    : orderValue * ((isSpot || isFutures) && orderType === "limit" ? holdRate : feeRate);
+    : lockedSizing?.openingFee ?? orderValue * ((isSpot || isFutures) && orderType === "limit" ? holdRate : feeRate);
   const emptyBudgetPreview = isSpotBudgetBuy && !spotOrderQuote;
   const feeDisplay = emptyBudgetPreview ? "$0.00"
-    : (isSpot && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote))) || futuresFeeUnavailable
+    : (isSpot && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote))) || futuresFeeUnavailable || feeLockInputUnavailable
       ? "Unavailable" : `$${fee.toFixed(4)}`;
   const orderValueLabel = emptyBudgetPreview ? "$0.00"
     : isSpotMarketBuy && !spotOrderQuote ? "Unavailable" : orderValue > 0 && orderValue < 1
@@ -500,6 +516,12 @@ function TradeTicket({
       return;
     }
 
+    if (feeLockInputUnavailable) {
+      toast.error(feeLockMarketBlocked ? "Use a Limit order for a position with a fee lock." :
+        "The fee lock estimate is unavailable. Check the price and size.");
+      return;
+    }
+
     const ticketMarket = mode === "spot" ? "SPOT" : "FUTURES";
     if (backendMarket.market !== ticketMarket) {
       toast.error("Selected market does not match the trade ticket", {
@@ -614,7 +636,7 @@ function TradeTicket({
         side: side === "buy" ? "BUY" : "SELL",
         type: engineOrderType,
         price: orderType === "market" ? undefined : requestedPrice.toFixed(tickDecimals),
-        qty: isSpotBudgetBuy ? "0" : spotOrderQuote?.qty ?? positionSize.toFixed(quantityDecimals), account: "",
+        qty: isSpotBudgetBuy ? "0" : spotOrderQuote?.qty ?? (lockedSizing?.quantity || positionSize.toFixed(quantityDecimals)), account: "",
         ...(isSpotBudgetBuy ? { spotQuoteBudget: spotBudget }
           : spotOrderQuote ? { spotMaxPrice: spotOrderQuote.maxPrice, spotMaxSpend: spotOrderQuote.maxSpend } : {}),
         ...(!isSpotBudgetBuy && isMarketExecution && Number(slippageBps) >= 0 ? { slippageBps: Math.round(Number(slippageBps)) } : {}),
@@ -997,7 +1019,7 @@ function TradeTicket({
         )}
         <div>
           <div className="flex justify-between text-xs text-muted-foreground mb-1">
-            <span>{isSpotBudgetBuy ? "Max spend (incl. fees)" : "Size"}</span>
+            <span>{isSpotBudgetBuy ? "Max spend (incl. fees)" : feeLock ? "Risk margin" : "Size"}</span>
             <span className="font-mono">
               {isOptions ? `${contracts.toFixed(2)} contracts` : isSpotBudgetBuy
                 ? (spotOrderQuote ? `Est. quantity: ${spotOrderQuote.qty} ${baseAsset}` : "Est. quantity: —")
@@ -1145,11 +1167,11 @@ function TradeTicket({
         ) : (
           <div className="glass-strong rounded-lg border border-border/50 px-3 py-1.5 space-y-0.5">
             <Row label={isSpotBudgetBuy ? "Est. order value" : "Order value"} value={orderValueLabel} />
-            {isFutures && <Row label="Margin" value={`$${margin.toFixed(2)}`} />}
+            {isFutures && <Row label={feeLock ? "Risk margin" : "Margin"} value={`$${margin.toFixed(feeLock ? 4 : 2)}`} />}
             {isFutures && (isIsolatedMargin ? (
               <Row
                 label={<span className="flex items-center gap-1"><Shield className="h-3 w-3" />Est. liq. price{orderType === "market" && !hasLivePrice && hasFreshIndex ? " (index)" : ""}</span>}
-                value={futuresFeeUnavailable || !entryReference || !hasMarginRate || !Number.isFinite(liqPrice) ? "Unavailable" : hasLiquidationRisk ? `$${formatPrice(liqPrice)}` : "No positive trigger at 1x"}
+                value={futuresFeeUnavailable || feeLockInputUnavailable || !entryReference || !hasMarginRate || !Number.isFinite(liqPrice) ? "Unavailable" : hasLiquidationRisk ? `$${formatPrice(liqPrice)}` : "No positive trigger at 1x"}
                 valueClass="text-warning"
               />
             ) : (
@@ -1172,9 +1194,11 @@ function TradeTicket({
               />
             ))}
             <Row label={isFutures && !reduceOnly ? (walletState.connected ? "Est. opening fee" : "Base opening fee estimate") : "Est. fee"} value={feeDisplay} />
-            {isFutures && isIsolatedMargin && !reduceOnly && futuresFees.rates && (
+            {feeLock && lockedSizing && Number(lockedSizing.quantity) > 0 ? (
+              <LockedLiquidationFee amount={`$${lockedSizing.reserve.toFixed(4)}`} />
+            ) : isFutures && isIsolatedMargin && !reduceOnly && futuresFees.rates && !feeLock ? (
               <Row label="Liq. fee rate (forced close)" value={`${Number((futuresFees.rates.liquidation * 100).toFixed(6))}%`} />
-            )}
+            ) : null}
             {showRR && (
               <div className="border-t border-border/50 pt-0.5">
                 <Row
@@ -1188,7 +1212,8 @@ function TradeTicket({
         )}
 
         {isSpotMarketBuy && spotBuy.error && <div className="text-xs text-muted-foreground" role="status">{spotBuy.error}</div>}
-        <Button onClick={() => void handleSubmit()} disabled={(isFutures && !reduceOnly && futuresFeeUnavailable) || (isSpot && walletState.connected && (!spotFees.rates || ((isSpotMarketBuy && !spotOrderQuote) || (isSpotBudgetBuy && (tpEnabled || slEnabled)))))}
+        {feeLockMarketBlocked && <p className="text-xs text-muted-foreground" role="status">Use a Limit order for positions with a fee lock. Reduce-only Market orders are still available.</p>}
+        <Button onClick={() => void handleSubmit()} disabled={feeLockInputUnavailable || (isFutures && !reduceOnly && futuresFeeUnavailable) || (isSpot && walletState.connected && (!spotFees.rates || ((isSpotMarketBuy && !spotOrderQuote) || (isSpotBudgetBuy && (tpEnabled || slEnabled)))))}
           className={cn(
             "w-full h-8 rounded-lg font-bold text-sm mt-auto",
             side === "buy"

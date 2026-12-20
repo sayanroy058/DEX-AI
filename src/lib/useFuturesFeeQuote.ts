@@ -10,6 +10,7 @@ export type FuturesRates = {
   liquidation: number;
   maintenance: number;
   policy: "maintenance-only" | "fee-aware";
+  feeLock: { version: string; reserveRate: number; bankruptcyRate: number } | null;
 };
 
 export function parseFuturesRates(quote: FuturesFeeQuote, account: string, symbol: string): FuturesRates | null {
@@ -25,7 +26,22 @@ export function parseFuturesRates(quote: FuturesFeeQuote, account: string, symbo
     liquidation >= 0 && liquidation < 1 && maintenance > 0 && maintenance < 1)) return null;
   if (policy !== "maintenance-only" && policy !== "fee-aware") return null;
   if (policy === "fee-aware" && maintenance + liquidation >= 1) return null;
-  return { maker, taker, liquidation, maintenance, policy };
+  let feeLock: FuturesRates["feeLock"] = null;
+  if (quote.feeLockPolicy !== undefined) {
+    const locked = quote.feeLockPolicy;
+    if (!locked || typeof locked !== "object" || typeof locked.enabled !== "boolean") return null;
+    if (locked.enabled) {
+      const reserveRate = decimal(locked.reserveRate);
+      const bankruptcyRate = decimal(locked.bankruptcyFeeRate);
+      if (typeof locked.version !== "string" || !locked.version.trim() ||
+        locked.marginMode !== "ISOLATED" || locked.reserveBasis !== "entry-notional" ||
+        locked.bankruptcyFeeBasis !== "entry-notional" || locked.riskTriggerPolicy !== "maintenance-only" ||
+        policy !== "maintenance-only" || !(bankruptcyRate >= 0 && bankruptcyRate < 1) ||
+        !(reserveRate >= Math.max(liquidation, bankruptcyRate) && reserveRate < 1)) return null;
+      feeLock = { version: locked.version, reserveRate, bankruptcyRate };
+    }
+  }
+  return { maker, taker, liquidation, maintenance, policy, feeLock };
 }
 
 async function fetchRates(account: string, symbol: string, controller: AbortController) {
@@ -41,7 +57,10 @@ async function fetchRates(account: string, symbol: string, controller: AbortCont
 
 function sameRates(a: FuturesRates, b: FuturesRates) {
   return a.maker === b.maker && a.taker === b.taker && a.liquidation === b.liquidation &&
-    a.maintenance === b.maintenance && a.policy === b.policy;
+    a.maintenance === b.maintenance && a.policy === b.policy &&
+    a.feeLock?.version === b.feeLock?.version &&
+    a.feeLock?.reserveRate === b.feeLock?.reserveRate &&
+    a.feeLock?.bankruptcyRate === b.feeLock?.bankruptcyRate;
 }
 
 export function useFuturesFeeQuote(account: string | undefined, symbol: string | undefined) {

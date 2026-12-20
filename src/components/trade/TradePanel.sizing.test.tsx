@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -30,8 +31,8 @@ vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect()
 
 const place = vi.fn().mockResolvedValue({ orderId: "fixture-id", status: "OPEN", filled: "0" });
 function ticket(symbol = "BI2X-BI2XUSD", price = 100, side: "buy" | "sell" = "buy") {
-  return <TooltipProvider><TradePanel symbol={symbol} price={price} initialSide={side}
-    orders={{ place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider>;
+  return <QueryClientProvider client={new QueryClient()}><TooltipProvider><TradePanel symbol={symbol} price={price} initialSide={side}
+    orders={{ place } as unknown as ReturnType<typeof useOrders>} /></TooltipProvider></QueryClientProvider>;
 }
 const text = (name: string) => screen.getByRole("textbox", { name });
 const enter = (name: string, value: string) => fireEvent.change(text(name), { target: { value } });
@@ -186,4 +187,129 @@ it.each([
   enter("Custom order size", "25");
   click(reduce);
   expect(place).toHaveBeenCalledWith(expect.objectContaining({ market: "FUTURES", side: submittedSide, reduceOnly: true }));
+});
+
+const activeLock = (overrides: Record<string, unknown> = {}) => ({
+  version: "isolated-test-v1", enabled: true, marginMode: "ISOLATED",
+  reserveRate: "0.02", reserveBasis: "entry-notional",
+  bankruptcyFeeRate: "0.02", bankruptcyFeeBasis: "entry-notional",
+  riskTriggerPolicy: "maintenance-only", ...overrides,
+});
+const locked = () => screen.getByRole("button", { name: "Locked" });
+const feeRow = () => screen.getByText("Estimated Liquidation Fee").parentElement?.parentElement;
+
+describe("server-gated isolated Futures fee lock", () => {
+  it("spends 100% on a true 10x order with enough for the opening fee and separate lock", async () => {
+    futures.available = 100;
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, { feeLockPolicy: activeLock() }));
+    render(ticket("BI2X-PERP"));
+    await screen.findByRole("button", { name: "Locked" });
+    click("100%");
+    expect(screen.getByText("8.302 BI2X")).toBeInTheDocument();
+    expect(screen.getByText("Est. opening fee").parentElement).toHaveTextContent("$0.3736");
+    expect(feeRow()).toHaveTextContent("$16.6040");
+    expect(screen.getByText("$90.452")).toBeInTheDocument();
+    expect(screen.queryByText("$92.308")).not.toBeInTheDocument();
+    click("Open Long 10x");
+    await waitFor(() => expect(place).toHaveBeenCalledWith(expect.objectContaining({
+      qty: "8.302", marginMode: "ISOLATED", leverage: 10,
+    })));
+    const quantity = Number(place.mock.calls[0][0].qty);
+    expect(quantity * 100 * (0.1 + 0.00045 + 0.02)).toBeLessThanOrEqual(100);
+    expect((quantity + 0.001) * 100 * (0.1 + 0.00045 + 0.02)).toBeGreaterThan(100);
+  });
+
+  it("uses the server's discounted reserve once on an isolated short", async () => {
+    futures.available = 100;
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, {
+      makerRate: "0.000075", takerRate: "0.000225", liquidationRate: "0.01",
+      feeLockPolicy: activeLock({ reserveRate: "0.01", bankruptcyFeeRate: "0.01" }),
+    }));
+    render(ticket("BI2X-PERP", 100, "sell"));
+    await screen.findByRole("button", { name: "Locked" });
+    click("100%");
+    expect(screen.getByText("9.072 BI2X")).toBeInTheDocument();
+    expect(feeRow()).toHaveTextContent("$9.0720");
+    expect(screen.getByText("$109.453")).toBeInTheDocument();
+    click("Open Short 10x");
+    await waitFor(() => expect(place).toHaveBeenCalledWith(expect.objectContaining({ side: "SELL", qty: "9.072" })));
+  });
+
+  it("opens the explanation on keyboard focus and tap without submitting", async () => {
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, { feeLockPolicy: activeLock() }));
+    render(ticket("BI2X-PERP"));
+    await screen.findByRole("button", { name: "Locked" });
+    fireEvent.focus(locked());
+    expect(screen.getByRole("tooltip")).toHaveTextContent("held, not charged");
+    expect(screen.getByRole("tooltip")).toHaveTextContent("without liquidation or bankruptcy");
+    fireEvent.keyDown(locked(), { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.blur(locked());
+    fireEvent.click(locked());
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+    fireEvent.click(locked());
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(place).not.toHaveBeenCalled();
+  });
+
+  it("removes prior locks on symbol change and doesn't carry them to a mismatched account", async () => {
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, { feeLockPolicy: activeLock() }));
+    const { rerender } = render(ticket("BI2X-PERP"));
+    await screen.findByRole("button", { name: "Locked" });
+    futures.quote.mockImplementation(async () => quoteFor("BI2X-BI2XUSD", { feeLockPolicy: activeLock() }));
+    rerender(ticket("ETH-PERP"));
+    await waitFor(() => expect(futures.quote).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("button", { name: "Locked" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeDisabled();
+    futures.account = "wallet-2";
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, {
+      accountId: "sizing-user", feeLockPolicy: activeLock(),
+    }));
+    rerender(ticket("ETH-PERP"));
+    await waitFor(() => expect(futures.quote).toHaveBeenCalledTimes(3));
+    expect(screen.queryByRole("button", { name: "Locked" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeDisabled();
+  });
+
+  it("keeps market and cross outside the new lock behavior and allows market reductions", async () => {
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, { feeLockPolicy: activeLock() }));
+    render(ticket("BI2X-PERP"));
+    await screen.findByRole("button", { name: "Locked" });
+    click("Cross");
+    expect(screen.queryByRole("button", { name: "Locked" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeEnabled();
+    click("Isolate");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    expect(screen.queryByRole("button", { name: "Locked" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Reduce only" }));
+    expect(screen.getByRole("button", { name: "Reduce Short" })).toBeEnabled();
+  });
+
+  it("preserves legacy behavior for a disabled capability and rejects an underfunded active policy", async () => {
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, { feeLockPolicy: activeLock({ enabled: false }) }));
+    const { unmount } = render(ticket("BI2X-PERP"));
+    await screen.findByText("Liq. fee rate (forced close)");
+    expect(screen.queryByRole("button", { name: "Locked" })).not.toBeInTheDocument();
+    unmount();
+    futures.quote.mockReset().mockImplementation(async (symbol: string) => quoteFor(symbol, {
+      feeLockPolicy: activeLock({ reserveRate: "0.01" }),
+    }));
+    render(ticket("BI2X-PERP"));
+    await waitFor(() => expect(futures.quote).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("button", { name: "Locked" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeDisabled();
+  });
+
+  it("requires review if the lock policy version changes during submission", async () => {
+    futures.quote.mockImplementationOnce(async (symbol: string) => quoteFor(symbol, { feeLockPolicy: activeLock() }));
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, {
+      feeLockPolicy: activeLock({ version: "isolated-test-v2" }),
+    }));
+    render(ticket("BI2X-PERP"));
+    await screen.findByRole("button", { name: "Locked" });
+    click("Open Long 10x");
+    await waitFor(() => expect(futures.quote).toHaveBeenCalledTimes(2));
+    expect(place).not.toHaveBeenCalled();
+  });
 });
