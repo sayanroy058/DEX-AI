@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 
-export function LockedLiquidationFee({ amount }: { amount: string }) {
+export function LockedLiquidationFee({ amount, previewOnly = false }: { amount: string; previewOnly?: boolean }) {
   const id = useId();
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -34,7 +34,7 @@ export function LockedLiquidationFee({ amount }: { amount: string }) {
         >(Locked)</button>
         {open && <span id={id} role="tooltip"
           className="absolute bottom-full left-0 z-30 mb-1 block max-w-[min(15rem,70vw)] w-max whitespace-normal rounded-md border bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md">
-          This amount is held, not charged. The hold for the closed quantity is automatically released if it closes without liquidation or bankruptcy.
+          {previewOnly ? "This is the estimated hold only; no funds are locked in the lab preview. On an active policy, the hold for the closed quantity is automatically released if it closes without liquidation or bankruptcy." : "This amount is held, not charged. The hold for the closed quantity is automatically released if it closes without liquidation or bankruptcy."}
         </span>}
       </span>
       <span className="font-mono text-xs font-medium text-right">{amount}</span>

@@ -141,6 +141,7 @@ function TradeTicket({
   const feeLock = mode === "futures" && marginMode === "isolated" && !reduceOnly ? futuresFees.rates?.feeLock : null;
   // A live indicative mark cannot enforce a fee-inclusive bound on a Market fill.
   const feeLockMarketBlocked = !!feeLock && orderType === "market";
+  const feeLockPreviewOnly = mode === "futures" && futuresFees.rates?.feeLock?.previewOnly === true;
   const feeRate = mode === "spot" ? spotFees.rates?.taker ?? 0
     : isOptions ? optionsTakerFeePct / 100 : futuresFees.rates?.taker ?? Number(marketMetadata?.takerFeePct ?? 0) / 100;
   // Reserve the larger of maker/taker fees for limit orders. The engine
@@ -516,6 +517,7 @@ function TradeTicket({
       return;
     }
 
+    if (feeLockPreviewOnly) return;
     if (feeLockInputUnavailable) {
       toast.error(feeLockMarketBlocked ? "Use a Limit order for a position with a fee lock." :
         "The fee lock estimate is unavailable. Check the price and size.");
@@ -1195,7 +1197,7 @@ function TradeTicket({
             ))}
             <Row label={isFutures && !reduceOnly ? (walletState.connected ? "Est. opening fee" : "Base opening fee estimate") : "Est. fee"} value={feeDisplay} />
             {feeLock && lockedSizing && Number(lockedSizing.quantity) > 0 ? (
-              <LockedLiquidationFee amount={`$${lockedSizing.reserve.toFixed(4)}`} />
+              <LockedLiquidationFee amount={`$${lockedSizing.reserve.toFixed(4)}`} previewOnly={feeLockPreviewOnly} />
             ) : isFutures && isIsolatedMargin && !reduceOnly && futuresFees.rates && !feeLock ? (
               <Row label="Liq. fee rate (forced close)" value={`${Number((futuresFees.rates.liquidation * 100).toFixed(6))}%`} />
             ) : null}
@@ -1213,7 +1215,8 @@ function TradeTicket({
 
         {isSpotMarketBuy && spotBuy.error && <div className="text-xs text-muted-foreground" role="status">{spotBuy.error}</div>}
         {feeLockMarketBlocked && <p className="text-xs text-muted-foreground" role="status">Use a Limit order for positions with a fee lock. Reduce-only Market orders are still available.</p>}
-        <Button onClick={() => void handleSubmit()} disabled={feeLockInputUnavailable || (isFutures && !reduceOnly && futuresFeeUnavailable) || (isSpot && walletState.connected && (!spotFees.rates || ((isSpotMarketBuy && !spotOrderQuote) || (isSpotBudgetBuy && (tpEnabled || slEnabled)))))}
+        {feeLockPreviewOnly && <p className="text-xs text-muted-foreground" role="status">Isolated lab preview only: no order will be placed and no funds are locked.</p>}
+        <Button onClick={() => void handleSubmit()} disabled={feeLockPreviewOnly || feeLockInputUnavailable || (isFutures && !reduceOnly && futuresFeeUnavailable) || (isSpot && walletState.connected && (!spotFees.rates || ((isSpotMarketBuy && !spotOrderQuote) || (isSpotBudgetBuy && (tpEnabled || slEnabled)))))}
           className={cn(
             "w-full h-8 rounded-lg font-bold text-sm mt-auto",
             side === "buy"

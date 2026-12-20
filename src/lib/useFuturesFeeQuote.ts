@@ -10,7 +10,7 @@ export type FuturesRates = {
   liquidation: number;
   maintenance: number;
   policy: "maintenance-only" | "fee-aware";
-  feeLock: { version: string; reserveRate: number; bankruptcyRate: number } | null;
+  feeLock: { version: string; reserveRate: number; bankruptcyRate: number; previewOnly: boolean } | null;
 };
 
 export function parseFuturesRates(quote: FuturesFeeQuote, account: string, symbol: string): FuturesRates | null {
@@ -36,9 +36,10 @@ export function parseFuturesRates(quote: FuturesFeeQuote, account: string, symbo
       if (typeof locked.version !== "string" || !locked.version.trim() ||
         locked.marginMode !== "ISOLATED" || locked.reserveBasis !== "entry-notional" ||
         locked.bankruptcyFeeBasis !== "entry-notional" || locked.riskTriggerPolicy !== "maintenance-only" ||
+        (locked.reservationMode !== undefined && locked.reservationMode !== "preview-only") ||
         policy !== "maintenance-only" || !(bankruptcyRate >= 0 && bankruptcyRate < 1) ||
         !(reserveRate >= Math.max(liquidation, bankruptcyRate) && reserveRate < 1)) return null;
-      feeLock = { version: locked.version, reserveRate, bankruptcyRate };
+      feeLock = { version: locked.version, reserveRate, bankruptcyRate, previewOnly: locked.reservationMode === "preview-only" };
     }
   }
   return { maker, taker, liquidation, maintenance, policy, feeLock };
@@ -60,7 +61,7 @@ function sameRates(a: FuturesRates, b: FuturesRates) {
     a.maintenance === b.maintenance && a.policy === b.policy &&
     a.feeLock?.version === b.feeLock?.version &&
     a.feeLock?.reserveRate === b.feeLock?.reserveRate &&
-    a.feeLock?.bankruptcyRate === b.feeLock?.bankruptcyRate;
+    a.feeLock?.bankruptcyRate === b.feeLock?.bankruptcyRate && a.feeLock?.previewOnly === b.feeLock?.previewOnly;
 }
 
 export function useFuturesFeeQuote(account: string | undefined, symbol: string | undefined) {

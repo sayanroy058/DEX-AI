@@ -61,6 +61,7 @@ export type FuturesFeeLockPolicy = {
   marginMode: "ISOLATED";
   reserveRate: string;
   reserveBasis: "entry-notional";
+  reservationMode?: "preview-only";
   bankruptcyFeeRate: string;
   bankruptcyFeeBasis: "entry-notional";
   riskTriggerPolicy: "maintenance-only";

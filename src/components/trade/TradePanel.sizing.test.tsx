@@ -301,6 +301,22 @@ describe("server-gated isolated Futures fee lock", () => {
     expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeDisabled();
   });
 
+  it("shows the reserve in a tagged preview without letting a lab ticket place an order", async () => {
+    futures.available = 100;
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, {
+      feeLockPolicy: activeLock({ reservationMode: "preview-only" }),
+    }));
+    render(ticket("BI2X-PERP"));
+    await screen.findByRole("button", { name: "Locked" });
+    click("100%");
+    expect(feeRow()).toHaveTextContent("$16.6040");
+    expect(screen.getByText(/no order will be placed and no funds are locked/)).toBeInTheDocument();
+    const open = screen.getByRole("button", { name: "Open Long 10x" });
+    expect(open).toBeDisabled();
+    fireEvent.click(open);
+    expect(place).not.toHaveBeenCalled();
+  });
+
   it("requires review if the lock policy version changes during submission", async () => {
     futures.quote.mockImplementationOnce(async (symbol: string) => quoteFor(symbol, { feeLockPolicy: activeLock() }));
     futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, {
