@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Percent, Save } from "lucide-react";
 import { AdminLayout } from "@/components/admin/AdminLayout";
+import { LabOrdinaryClearing } from "@/components/admin/LabOrdinaryClearing";
 import { LabProfitCapControl } from "@/components/admin/LabProfitCapControl";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -113,6 +114,7 @@ export default function AdminFeeControl() {
         </div>
 
         {import.meta.env.DEV && <LabProfitCapControl />}
+        {import.meta.env.DEV && <LabOrdinaryClearing />}
 
         {error && (
           <div className="glass rounded-lg p-3 text-sm text-sell border border-sell/30">{error}</div>
