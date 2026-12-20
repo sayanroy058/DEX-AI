@@ -10,6 +10,8 @@ const fixture = vi.hoisted(() => ({
   place: vi.fn(async (_order: unknown) => ({ orderId: "mock-order", status: "OPEN", filled: "0" })),
   getSpotFeeQuote: vi.fn(),
   useSpotMetadata: false,
+  livePrice: 100,
+  withDepth: false,
   bookStatus: "live" as "live" | "polling" | "stale",
   markets: [
     { symbol: "BI2X-BI2XUSD", base: "BI2X", category: "spot", asset: "crypto", favorite: true, price: 100, change24h: 0 },
@@ -52,9 +54,15 @@ vi.mock("@/lib/useMarkets", () => ({
   useMarket: (symbol: string) => fixture.markets.find((m) => m.symbol === symbol),
   useMarkets: () => fixture.markets,
 }));
-vi.mock("@/lib/useLivePrice", () => ({ useLivePrice: () => 100 }));
+vi.mock("@/lib/useLivePrice", () => ({ useLivePrice: () => fixture.livePrice }));
 vi.mock("@/lib/useOrderBook", () => ({
-  useOrderBook: () => ({ bids: [], asks: [], status: fixture.bookStatus, updatedAt: Date.UTC(2026, 11, 18, 9, 1) }), useRecentTrades: () => [],
+  useOrderBook: (_symbol: string, market: string) => ({
+    bids: fixture.withDepth ? [{ price: market === "SPOT" ? 8.27 : 8.29, size: 2, total: 2 }] : [],
+    asks: fixture.withDepth ? [{ price: market === "SPOT" ? 8.31 : 8.30, size: 3, total: 3 }] : [],
+    status: fixture.bookStatus,
+    updatedAt: Date.UTC(2026, 11, 18, 9, 1),
+  }),
+  useRecentTrades: () => [],
 }));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }));
@@ -94,8 +102,52 @@ describe("trade ticket instrument routing", () => {
       accountId: "test-account", makerRate: "0.001", takerRate: "0.002",
     });
     fixture.useSpotMetadata = false;
+    fixture.livePrice = 100;
+    fixture.withDepth = false;
     fixture.bookStatus = "live";
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  });
+
+  it.each([
+    ["/trade", "Spot", "8.310", "8.31", "8.270", "8.27"],
+    ["/trade?mode=futures", "Futures", "8.300", "8.30", "8.290", "8.29"],
+  ])("fills only the Limit Price from ask and bid rows on %s", async (url, mode, askLabel, ask, bidLabel, bid) => {
+    fixture.withDepth = true;
+    const page = () => <MemoryRouter initialEntries={[url]}><TooltipProvider><Index /></TooltipProvider></MemoryRouter>;
+    const { rerender } = render(page());
+    if (mode === "Spot") await waitFor(() => expect(fixture.getSpotFeeQuote).toHaveBeenCalled());
+    const price = screen.getByRole("textbox", { name: "Order price" });
+    const amount = screen.getByRole("textbox", { name: "Custom order size" });
+    fireEvent.change(amount, { target: { value: "35.25" } });
+    fireEvent.click(screen.getByRole("button", { name: `Use ask price ${askLabel}` }));
+    expect(price).toHaveValue(ask);
+    fireEvent.click(screen.getByRole("button", { name: `Use bid price ${bidLabel}` }));
+    expect(price).toHaveValue(bid);
+    fixture.livePrice = 120;
+    rerender(page());
+    expect(price).toHaveValue(bid);
+    expect(amount).toHaveValue("35.25");
+    expect(screen.getByRole("tab", { name: mode })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Limit" })).toHaveAttribute("aria-selected", "true");
+    expect(fixture.place).not.toHaveBeenCalled();
+  });
+
+  it("does not select an order book price in Market mode or carry the draft to another instrument", () => {
+    fixture.withDepth = true;
+    renderPage("/trade?mode=futures");
+    fireEvent.click(screen.getByRole("button", { name: "Use ask price 8.300" }));
+    clickTab("Market");
+    expect(screen.queryByRole("button", { name: "Use bid price 8.290" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("8.290"));
+    expect(screen.queryByRole("textbox", { name: "Order price" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Market" })).toHaveAttribute("aria-selected", "true");
+    clickTab("Limit");
+    expect(screen.getByRole("textbox", { name: "Order price" })).toHaveValue("8.30");
+    clickTab("Spot");
+    expect(screen.getByRole("textbox", { name: "Order price" })).toHaveValue("100.00");
+    clickTab("Futures");
+    expect(screen.getByRole("textbox", { name: "Order price" })).toHaveValue("100.00");
+    expect(fixture.place).not.toHaveBeenCalled();
   });
 
   it("labels stale book data without presenting the market reference as an executable bid", async () => {

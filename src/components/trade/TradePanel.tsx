@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Slider } from "@/components/ui/slider";
 import { CrossLiquidationPreview } from "./CrossLiquidationPreview";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 
 export type Side = "buy" | "sell";
 type OrderType = "market" | "limit";
+export type LimitPricePicker = (price: number) => void;
 export type MarketMode = "spot" | "futures" | "options";
 type MarginMode = "isolated" | "cross";
 type OptionType = "call" | "put";
@@ -61,6 +62,7 @@ function TradeTicket({
   initialSide,
   side: controlledSide,
   onSideChange,
+  onLimitPricePickerChange,
 }: {
   symbol: string;
   price: number;
@@ -75,6 +77,7 @@ function TradeTicket({
   initialSide?: Side;
   side?: Side;
   onSideChange?: (side: Side) => void;
+  onLimitPricePickerChange?: (picker: LimitPricePicker | null) => void;
 }) {
   const baseAsset = symbol.split("-")[0] || "BTC";
   const backendMarket = backendMarketFor(symbol);
@@ -185,6 +188,21 @@ function TradeTicket({
     if (editedPriceRef.current) return;
     setLimitPrice(price > 0 ? price.toFixed(tickDecimals) : "");
   }, [price, tickDecimals]);
+  // The sibling order book may edit only the active Limit ticket. Treat a
+  // picked level as a manual price so live updates cannot overwrite it.
+  useLayoutEffect(() => {
+    if (!onLimitPricePickerChange || orderType !== "limit" || isOptions) return;
+    onLimitPricePickerChange((level) => {
+      if (!isPositivePrice(level)) return;
+      editedPriceRef.current = true;
+      setLimitPrice(level.toLocaleString("en-US", {
+        useGrouping: false,
+        minimumFractionDigits: tickSize > 0 ? tickDecimals : 0,
+        maximumFractionDigits: 20,
+      }));
+    });
+    return () => onLimitPricePickerChange(null);
+  }, [isOptions, onLimitPricePickerChange, orderType, tickDecimals, tickSize]);
   // TP/SL is an optional attachment on any order (Market or Limit), not a
   // separate order type — the user checks Take Profit and/or Stop Loss and
   // enters a price for whichever is enabled. R:R only means anything once

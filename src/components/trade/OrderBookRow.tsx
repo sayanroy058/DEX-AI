@@ -18,24 +18,40 @@ export type OrderBookRowProps = {
   total: number;
   depthPct: number;
   side: "buy" | "sell";
+  onPricePick?: (price: number) => void;
 };
 
-function OrderBookRowImpl({ price, size, total, depthPct, side }: OrderBookRowProps) {
+function OrderBookRowImpl({ price, size, total, depthPct, side, onPricePick }: OrderBookRowProps) {
   const sideClass = side === "buy" ? "text-buy" : "text-sell";
   const gradient =
     side === "buy"
       ? "linear-gradient(to left, hsl(var(--buy)/0.45), hsl(var(--buy)/0.05))"
       : "linear-gradient(to left, hsl(var(--sell)/0.45), hsl(var(--sell)/0.05))";
-  return (
-    <div className="relative grid grid-cols-3 gap-1 px-2 flex-1 items-center hover:bg-muted/20 cursor-pointer">
-      <div
+  const priceLabel = formatPrice(price);
+  const rowClass = "relative grid grid-cols-3 gap-1 px-2 flex-1 items-center";
+  const cells = (
+    <>
+      <span
         className="absolute inset-y-0 right-0 pointer-events-none"
         style={{ width: `${depthPct}%`, background: gradient }}
+        aria-hidden="true"
       />
-      <span className={`relative ${sideClass}`}>{formatPrice(price)}</span>
+      <span className={`relative ${sideClass}`}>{priceLabel}</span>
       <span className="relative text-right">{size.toFixed(3)}</span>
       <span className="relative text-right text-muted-foreground">{total.toFixed(2)}</span>
-    </div>
+    </>
+  );
+  return onPricePick && Number.isFinite(price) && price > 0 ? (
+    <button
+      type="button"
+      className={`${rowClass} w-full cursor-pointer text-left hover:bg-muted/20 focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-primary`}
+      aria-label={`Use ${side === "buy" ? "bid" : "ask"} price ${priceLabel}`}
+      onClick={() => onPricePick(price)}
+    >
+      {cells}
+    </button>
+  ) : (
+    <div className={rowClass}>{cells}</div>
   );
 }
 

@@ -5,7 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { MarketList } from "@/components/trade/MarketList";
 import { UnresolvedOrdersBanner } from "@/components/trade/UnresolvedOrdersBanner";
 import { TradingChart } from "@/components/trade/TradingChart";
-import { TradePanel, type MarketMode } from "@/components/trade/TradePanel";
+import { TradePanel, type LimitPricePicker, type MarketMode } from "@/components/trade/TradePanel";
 import { PositionsPanel } from "@/components/trade/PositionsPanel";
 import { MarketHeader } from "@/components/trade/MarketHeader";
 import { useMarket, useMarkets } from "@/lib/useMarkets";
@@ -658,6 +658,10 @@ interface RightColumnProps {
 
 function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChange, orders, optionLayoutActive, disabled, desktopRows }: RightColumnProps) {
   const [mobileOrderBookOpen, setMobileOrderBookOpen] = useState(true);
+  const [pickLimitPrice, setPickLimitPrice] = useState<LimitPricePicker | null>(null);
+  const registerLimitPricePicker = useCallback((picker: LimitPricePicker | null) => {
+    setPickLimitPrice(() => picker);
+  }, []);
   const obOpen = desktopRows?.orderBookOpen ?? mobileOrderBookOpen;
   const desktopOrderBookMinimized = !!desktopRows && !obOpen;
   const [tab, setTab] = useState<"book" | "trades">("book");
@@ -723,6 +727,7 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
             mode={tradeMode}
             onModeChange={onTradeModeChange}
             orders={orders}
+            onLimitPricePickerChange={registerLimitPricePicker}
           />
         </div>
       )}
@@ -816,6 +821,7 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
                   total={a.total}
                   depthPct={(a.total / maxAskTotal) * 100}
                   side="sell"
+                  onPricePick={pickLimitPrice ?? undefined}
                 />
               ))}
             </div>
@@ -839,6 +845,7 @@ function RightColumn({ symbol, price, selectedOption, tradeMode, onTradeModeChan
                   total={b.total}
                   depthPct={(b.total / maxBidTotal) * 100}
                   side="buy"
+                  onPricePick={pickLimitPrice ?? undefined}
                 />
               ))}
             </div>
