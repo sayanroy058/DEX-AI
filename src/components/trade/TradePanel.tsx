@@ -38,6 +38,10 @@ const percentSign = (value: number | null) => value === null || value === 0 ? ""
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
+// Display-only precision: never present a positive sub-four-decimal fee as free.
+const formatFeeDisplay = (amount: number) =>
+  amount > 0 && amount < 0.0001 ? "<$0.0001" : `$${amount.toFixed(4)}`;
+
 // Manual numeric inputs: keep digits and a single decimal point only.
 function sanitizeDecimal(value: string): string {
   const stripped = value.replace(/[^0-9.]/g, "");
@@ -366,16 +370,8 @@ function TradeTicket({
   const liqPrice = side === "buy"
     ? (entryReference * (1 - 1 / effLeverage)) / (1 - triggerRate)
     : (entryReference * (1 + 1 / effLeverage)) / (1 + triggerRate);
-  // At leverage 1 (full notional posted as margin, no borrowing), a long's
-  // liq price formula above collapses to exactly entry*(1-1/1)/(1-MMR) = 0 —
-  // verified against the backend's real trigger condition directly (not
-  // just this simplified formula): margin already equals the full notional,
-  // so (margin + PnL) / notional never drops below MMR for any mark price
-  // above zero. That $0 is mathematically correct, but shown as a bare
-  // number it reads as "you'll be liquidated once price hits zero" (real,
-  // if extreme, risk) rather than its true meaning: this position has no
-  // liquidation risk at all at 1x. hasLiquidationRisk gates the display so
-  // the UI says so directly instead of showing a misleading "$0.00000000".
+  // The existing isolated 1x long preview has a zero trigger; show the
+  // numeric result without implying that the position has no financial risk.
   const hasLiquidationRisk = effLeverage > 1 || side === "sell";
   // Limits can execute immediately or rest; show the same conservative
   // worst case used for margin plus fee sizing, with no upfront liq. fee.
@@ -384,7 +380,7 @@ function TradeTicket({
   const emptyBudgetPreview = isSpotBudgetBuy && !spotOrderQuote;
   const feeDisplay = emptyBudgetPreview ? "$0.00"
     : (isSpot && (!spotFees.rates || (isSpotMarketBuy && !spotOrderQuote))) || futuresFeeUnavailable || feeLockInputUnavailable
-      ? "Unavailable" : `$${fee.toFixed(4)}`;
+      ? "Unavailable" : formatFeeDisplay(fee);
   const orderValueLabel = emptyBudgetPreview ? "$0.00"
     : isSpotMarketBuy && !spotOrderQuote ? "Unavailable" : orderValue > 0 && orderValue < 1
     ? `$${orderValue.toLocaleString(undefined, { minimumFractionDigits: 4, maximumFractionDigits: 8 })}`
@@ -1173,7 +1169,7 @@ function TradeTicket({
             {isFutures && (isIsolatedMargin ? (
               <Row
                 label={<span className="flex items-center gap-1"><Shield className="h-3 w-3" />Est. liq. price{orderType === "market" && !hasLivePrice && hasFreshIndex ? " (index)" : ""}</span>}
-                value={futuresFeeUnavailable || feeLockInputUnavailable || !entryReference || !hasMarginRate || !Number.isFinite(liqPrice) ? "Unavailable" : hasLiquidationRisk ? `$${formatPrice(liqPrice)}` : "No positive trigger at 1x"}
+                value={futuresFeeUnavailable || feeLockInputUnavailable || !entryReference || !hasMarginRate || !Number.isFinite(liqPrice) ? "Unavailable" : hasLiquidationRisk ? `$${formatPrice(liqPrice)}` : "0"}
                 valueClass="text-warning"
               />
             ) : (
@@ -1197,7 +1193,7 @@ function TradeTicket({
             ))}
             <Row label={isFutures && !reduceOnly ? (walletState.connected ? "Est. opening fee" : "Base opening fee estimate") : "Est. fee"} value={feeDisplay} />
             {feeLock && lockedSizing && Number(lockedSizing.quantity) > 0 ? (
-              <LockedLiquidationFee amount={`$${lockedSizing.reserve.toFixed(4)}`} previewOnly={feeLockPreviewOnly} />
+              <LockedLiquidationFee amount={formatFeeDisplay(lockedSizing.reserve)} previewOnly={feeLockPreviewOnly} />
             ) : isFutures && isIsolatedMargin && !reduceOnly && futuresFees.rates && !feeLock ? (
               <Row label="Liq. fee rate (forced close)" value={`${Number((futuresFees.rates.liquidation * 100).toFixed(6))}%`} />
             ) : null}

@@ -116,6 +116,32 @@ describe("executable order sizing", () => {
     expect((qty + 0.001) * 100 * (1 / 10 + 0.00045)).toBeGreaterThan(100);
   });
 
+  it("renders literal zero at a valid isolated 1x long trigger but keeps the short trigger", async () => {
+    render(ticket("BI2X-PERP"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeEnabled());
+    click("1x");
+    const row = screen.getByText("Est. liq. price").parentElement?.parentElement;
+    expect(row?.textContent).toBe("Est. liq. price0");
+    click("Short");
+    const shortRow = screen.getByText("Est. liq. price").parentElement?.parentElement;
+    expect(shortRow?.textContent).not.toBe("Est. liq. price0");
+    expect(shortRow).toHaveTextContent(/\$\d/);
+    expect(place).not.toHaveBeenCalled();
+  });
+
+  it("denominates a small positive trade fee honestly at four decimals without changing order quantity", async () => {
+    futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, { makerRate: "0.00001", takerRate: "0.00001" }));
+    render(ticket("BI2X-PERP"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open Long 10x" })).toBeEnabled());
+    enter("Custom order size", "0.25");
+    const row = screen.getByText("Est. opening fee").parentElement;
+    expect(row?.textContent).toBe("Est. opening fee<$0.0001");
+    enter("Custom order size", "2");
+    expect(screen.getByText("Est. opening fee").parentElement?.textContent).toBe("Est. opening fee$0.0002");
+    click("Open Long 10x");
+    await waitFor(() => expect(place).toHaveBeenCalledWith(expect.objectContaining({ qty: "0.200", price: "100.00", type: "LIMIT" })));
+  });
+
   it("shows the already-discounted liquidation rate and does not apply it again", async () => {
     futures.quote.mockImplementation(async (symbol: string) => quoteFor(symbol, {
       makerRate: "0.000075", takerRate: "0.000225", liquidationRate: "0.01",

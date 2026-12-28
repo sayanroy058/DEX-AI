@@ -398,7 +398,7 @@ function TradeCalculatorModal({
     ? "--"
     : hasLiqPrice
       ? `${liqPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })} ${quoteAsset}`
-      : "No risk at 1x";
+      : "0";
 
   const inputClass = "h-10 w-full rounded-md border border-border/50 bg-muted/35 px-3 font-mono text-sm font-bold text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus:border-primary";
   const labelClass = "mb-1.5 flex items-center justify-between text-xs font-semibold text-muted-foreground";

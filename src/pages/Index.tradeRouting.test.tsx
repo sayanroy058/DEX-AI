@@ -69,7 +69,7 @@ vi.mock("@/lib/useOrderBook", () => ({
 }));
 vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => fixture.mobile }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock("@/components/trade/MarketHeader", () => ({ MarketHeader: ({ symbol }: { symbol: string }) => <div data-testid="active-market">{symbol}</div> }));
+vi.mock("@/components/trade/MarketHeader", () => ({ MarketHeader: ({ symbol, onToggleCalculator }: { symbol: string; onToggleCalculator: () => void }) => <><div data-testid="active-market">{symbol}</div><button onClick={onToggleCalculator}>Calculator</button></> }));
 vi.mock("@/components/trade/TradingChart", () => ({ TradingChart: () => null }));
 vi.mock("@/components/trade/PositionsPanel", () => ({ PositionsPanel: () => null }));
 vi.mock("@/components/trade/UnresolvedOrdersBanner", () => ({ UnresolvedOrdersBanner: () => null }));
@@ -252,6 +252,18 @@ describe("trade ticket instrument routing", () => {
     renderPage(url);
     expectActiveMarket(market === "SPOT" ? "BI2X-BI2XUSD" : "BI2X-PERP", market === "SPOT" ? "Spot" : "Futures");
     await submit(label, market);
+  });
+
+  it("shows the existing 1x calculator trigger as zero instead of a no-risk claim", () => {
+    renderPage("/trade?mode=futures");
+    fireEvent.click(screen.getByRole("button", { name: "Calculator" }));
+    const leverageLabel = screen.getAllByText("Leverage").find(el => el.tagName === "DIV" && el.parentElement?.querySelector("input"));
+    const input = leverageLabel?.parentElement?.querySelector("input");
+    expect(input).toBeTruthy();
+    fireEvent.change(input!, { target: { value: "1" } });
+    expect(screen.getByText("Liquidation Price").parentElement?.textContent).toBe("Liquidation Price0");
+    expect(screen.queryByText(/No risk at 1x/i)).not.toBeInTheDocument();
+    expect(fixture.place).not.toHaveBeenCalled();
   });
 
   it("keeps the Spot Buy button disabled when fee data is unavailable", async () => {
