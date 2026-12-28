@@ -87,3 +87,63 @@ it("edits price and remaining size directly from Order History without a cancell
     globalThis.fetch = previous;
   }
 });
+
+it("shows Futures order direction as Long or Short only in Order History", async () => {
+  const previous = globalThis.fetch;
+  const specs = [
+    { market: "FUTURES", side: "BUY", symbol: "BTC-BI2XUSD" },
+    { market: "FUTURES", side: "SELL", symbol: "ETH-BI2XUSD" },
+    { market: "SPOT", side: "BUY", symbol: "BI2X-BI2XUSD" },
+    { market: "SPOT", side: "SELL", symbol: "SPOT-SELL-FIXTURE" },
+  ] as const;
+  const history = specs.map((order, i) => ({
+    ...fixture.order, ...order, id: "history-" + i, quantity: "3", avgFillPrice: "12.43",
+    feePaid: "0.01", createdAt: "2026-01-01T00:00:00Z",
+  }));
+  const original = JSON.stringify(history);
+  globalThis.fetch = vi.fn(async (url: string | URL | Request, opts?: RequestInit) => {
+    const path = new URL(String(url), window.location.href).pathname;
+    const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+    if (opts?.method && opts.method !== "GET") {
+      fixture.calls.push({ path, body: {} });
+      throw new Error("Unexpected mutation");
+    }
+    if (path.endsWith("/trade/orders")) return json({ orders: [{ ...fixture.order, ...specs[0], id: "history-0" }] });
+    if (path.endsWith("/trade/order-history")) return json({ orders: history });
+    if (path.endsWith("/trade/positions")) return json({ futures: [], options: [] });
+    if (path.endsWith("/trade/fills")) return json({ fills: [{
+      ...specs[0], tradeId: "test-fill", orderId: "history-0", price: "12.43",
+      quantity: "1", feePaid: "0.01", executedAt: "2026-01-01T00:00:00Z",
+    }] });
+    if (path.endsWith("/trade/pnl-history")) return json({ entries: [] });
+    throw new Error("Unexpected fixture path: " + path);
+  }) as typeof fetch;
+  const activate = (name: string | RegExp) => {
+    const tab = screen.getByRole("tab", { name });
+    fireEvent.mouseDown(tab, { button: 0, ctrlKey: false });
+    fireEvent.click(tab);
+  };
+  try {
+    render(<View />);
+    activate("Order History");
+    await screen.findByText("BTC-BI2XUSD");
+    expect(screen.getByRole("columnheader", { name: "Direction" })).toBeTruthy();
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    expect(rows).toHaveLength(5);
+    for (const [i, label] of ["Long", "Short", "BUY", "SELL"].entries()) {
+      const row = rows[i + 1];
+      expect(within(row).getByText(specs[i].symbol)).toBeTruthy();
+      expect(within(row).getByText(label)).toHaveClass(specs[i].side === "BUY" ? "text-buy" : "text-sell");
+    }
+    activate(/Open Orders/);
+    expect(await screen.findByText("BUY")).toBeTruthy();
+    expect(screen.queryByText("Long")).toBeNull();
+    activate("Trade History");
+    expect(await screen.findByText("BUY")).toBeTruthy();
+    expect(screen.queryByText("Long")).toBeNull();
+    expect(JSON.stringify(history)).toBe(original);
+    expect(fixture.calls).toHaveLength(0);
+  } finally {
+    globalThis.fetch = previous;
+  }
+});

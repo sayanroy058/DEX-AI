@@ -674,7 +674,7 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                 <tr className="border-b border-border/50">
                   <th className="text-left px-3 py-1.5">Time</th>
                   <th className="text-left">Symbol</th>
-                  <th className="text-left">Side</th>
+                  <th className="text-left" title="Order direction, not whether a position was opened or closed.">Direction</th>
                   <th className="text-right">Size</th>
                   <th className="text-right" title="The order price, or the protection boundary for some market orders. It is not the executed price.">Order Price</th>
                   <th className="text-right" title="Quantity-weighted average price of executed fills.">Avg Fill</th>
@@ -691,7 +691,9 @@ function AccountPositionsPanel({ markets, account, orders }: PositionsPanelProps
                   <tr key={h.id} className="border-b border-border/30 hover:bg-muted/20">
                     <td className="px-3 py-2">{new Date(h.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
                     <td className="font-sans font-semibold">{h.symbol}</td>
-                    <td className={h.side === "BUY" ? "text-buy" : "text-sell"}>{h.side}</td>
+                    <td className={h.side === "BUY" ? "text-buy" : "text-sell"}>{
+                      h.market === "FUTURES" ? h.side === "BUY" ? "Long" : "Short" : h.side
+                    }</td>
                     <td className="text-right">
                       {editingOrderId === h.id ? (
                         <input aria-label="Remaining order quantity" value={editQty} onChange={(e) => setEditQty(e.target.value)}
