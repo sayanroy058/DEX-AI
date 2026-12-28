@@ -1075,7 +1075,7 @@ function TradeTicket({
         )}
         {!isOptions && !isSpotSell && !isSpotBudgetBuy && (
           <div className="space-y-1.5 pt-1.5 border-t border-border/50">
-            <span className="text-xs font-semibold">TP/SL (optional)</span>
+            <span className="text-xs font-semibold">TP/SL</span>
             <div className="grid grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_minmax(88px,auto)] items-center gap-1.5">
               <input
                 type="checkbox"
