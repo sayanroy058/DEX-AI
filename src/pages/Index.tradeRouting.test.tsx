@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => ({
   getSpotFeeQuote: vi.fn(),
   getFuturesFeeQuote: vi.fn(),
   useSpotMetadata: false,
+  mobile: false,
   livePrice: 100,
   withDepth: false,
   bookStatus: "live" as "live" | "polling" | "stale",
@@ -66,9 +67,9 @@ vi.mock("@/lib/useOrderBook", () => ({
   }),
   useRecentTrades: () => [],
 }));
-vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => fixture.mobile }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }));
-vi.mock("@/components/trade/MarketHeader", () => ({ MarketHeader: () => null }));
+vi.mock("@/components/trade/MarketHeader", () => ({ MarketHeader: ({ symbol }: { symbol: string }) => <div data-testid="active-market">{symbol}</div> }));
 vi.mock("@/components/trade/TradingChart", () => ({ TradingChart: () => null }));
 vi.mock("@/components/trade/PositionsPanel", () => ({ PositionsPanel: () => null }));
 vi.mock("@/components/trade/UnresolvedOrdersBanner", () => ({ UnresolvedOrdersBanner: () => null }));
@@ -108,6 +109,7 @@ describe("trade ticket instrument routing", () => {
       liquidationRate: "0.02", maintenanceMarginRate: "0.005", isolatedTriggerPolicy: "maintenance-only",
     }));
     fixture.useSpotMetadata = false;
+    fixture.mobile = false;
     fixture.livePrice = 100;
     fixture.withDepth = false;
     fixture.bookStatus = "live";
@@ -166,26 +168,70 @@ describe("trade ticket instrument routing", () => {
     await waitFor(() => expect(fixture.getSpotFeeQuote).toHaveBeenCalled());
   });
 
-  it("keeps Spot selected while browsing Future and keeps Future selected while browsing Spot", async () => {
+  function expectActiveMarket(symbol: string, mode: "Spot" | "Futures") {
+    expect(screen.getByRole("tab", { name: mode })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("active-market")).toHaveTextContent(symbol);
+    expect(screen.getByRole("button", { name: symbol })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: mode === "Spot" ? "Spot" : "Future" })).toHaveAttribute("aria-pressed", "true");
+  }
+
+  it("switches the active instrument, panel and market filter immediately from either left mode button", async () => {
     renderPage();
     fireEvent.click(screen.getByRole("button", { name: "Future" }));
-    await submit("Buy BI2X", "SPOT");
-    fireEvent.click(screen.getByRole("button", { name: "BI2X-PERP" }));
+    expectActiveMarket("BI2X-PERP", "Futures");
+    expect(screen.queryByRole("button", { name: "BI2X-BI2XUSD" })).not.toBeInTheDocument();
+    expect(fixture.place).not.toHaveBeenCalled();
     await submit("Open Long 10x", "FUTURES");
+    fixture.place.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Spot" }));
-    await submit("Open Long 10x", "FUTURES");
-    fireEvent.click(screen.getByRole("button", { name: "BI2X-BI2XUSD" }));
+    expectActiveMarket("BI2X-BI2XUSD", "Spot");
+    expect(screen.queryByRole("button", { name: "BI2X-PERP" })).not.toBeInTheDocument();
+    expect(fixture.place).not.toHaveBeenCalled();
     await submit("Buy BI2X", "SPOT");
   });
 
-  it("routes the right ticket's Spot and Futures tabs to the correct sibling without switching filters", async () => {
+  it("syncs the left mode filter and selected row from either right ticket tab", async () => {
     renderPage();
-    expect(screen.queryByRole("button", { name: "BI2X-PERP" })).not.toBeInTheDocument();
     clickTab("Futures");
+    expectActiveMarket("BI2X-PERP", "Futures");
+    expect(screen.getByRole("button", { name: "BTC-PERP" })).toBeInTheDocument();
+    expect(fixture.place).not.toHaveBeenCalled();
     await submit("Open Long 10x", "FUTURES");
-    expect(screen.queryByRole("button", { name: "BI2X-PERP" })).not.toBeInTheDocument();
+    fixture.place.mockClear();
     clickTab("Spot");
+    expectActiveMarket("BI2X-BI2XUSD", "Spot");
+    expect(screen.queryByRole("button", { name: "BTC-PERP" })).not.toBeInTheDocument();
+    expect(fixture.place).not.toHaveBeenCalled();
     await submit("Buy BI2X", "SPOT");
+  });
+
+  it("keeps the unavailable BTC Spot ticket tab disabled; a left Spot filter selects a registered Spot market", () => {
+    renderPage("/trade?symbol=BTC-PERP");
+    expectActiveMarket("BTC-PERP", "Futures");
+    expect(screen.getByRole("tab", { name: "Spot" })).toBeDisabled();
+    clickTab("Spot");
+    expectActiveMarket("BTC-PERP", "Futures");
+    fireEvent.click(screen.getByRole("button", { name: "Spot" }));
+    expectActiveMarket("BI2X-BI2XUSD", "Spot");
+    expect(screen.getByRole("tab", { name: "Spot" })).toBeEnabled();
+    expect(fixture.place).not.toHaveBeenCalled();
+  });
+
+  it("shares the synchronized mode across mobile Markets and Trade screens", () => {
+    fixture.mobile = true;
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "Markets" }));
+    fireEvent.click(screen.getByRole("button", { name: "Future" }));
+    expect(screen.getByRole("button", { name: "BI2X-PERP" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByTestId("active-market")).toHaveTextContent("BI2X-PERP");
+    fireEvent.click(screen.getByRole("button", { name: "Trade" }));
+    expect(screen.getByRole("tab", { name: "Futures" })).toHaveAttribute("aria-selected", "true");
+    clickTab("Spot");
+    expect(screen.getByTestId("active-market")).toHaveTextContent("BI2X-BI2XUSD");
+    fireEvent.click(screen.getByRole("button", { name: "Markets" }));
+    expect(screen.getByRole("button", { name: "BI2X-BI2XUSD" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByRole("button", { name: "Spot" })).toHaveAttribute("aria-pressed", "true");
+    expect(fixture.place).not.toHaveBeenCalled();
   });
 
   it("selects each instrument correctly from the mixed Favorites list", async () => {
@@ -204,6 +250,7 @@ describe("trade ticket instrument routing", () => {
     ["/trade?mode=futures", "Open Long 10x", "FUTURES"],
   ] as const)("allows only the registered instrument market for %s", async (url, label, market) => {
     renderPage(url);
+    expectActiveMarket(market === "SPOT" ? "BI2X-BI2XUSD" : "BI2X-PERP", market === "SPOT" ? "Spot" : "Futures");
     await submit(label, market);
   });
 

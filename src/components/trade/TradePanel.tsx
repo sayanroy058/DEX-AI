@@ -70,8 +70,8 @@ function TradeTicket({
   symbol: string;
   price: number;
   selectedOption?: OptionChainEntry | null;
-  // For the trade page the active instrument determines this mode. Browser
-  // filters do not drive the ticket.
+  // For the trade page the active registered instrument determines this
+  // mode; its Spot/Futures controls select the corresponding instrument.
   mode?: MarketMode;
   onModeChange?: (mode: MarketMode) => void;
   orders: ReturnType<typeof useOrders>;

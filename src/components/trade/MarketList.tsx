@@ -59,8 +59,8 @@ export function MarketList({
   // its chart and disable the trade panel to match — browsing Forex should
   // visibly do something even though there's nothing to select yet.
   onComingSoonChange?: (comingSoon: boolean) => void;
-  // Optional controlled browser filter. Only selecting an instrument changes
-  // the active trade ticket.
+  // The trade page controls Spot/Futures alongside the active instrument;
+  // Favorites stays an independent mixed browsing filter.
   kind?: MarketKind | "fav";
   onKindChange?: (k: MarketKind | "fav") => void;
 }) {
@@ -198,6 +198,8 @@ export function MarketList({
             {activeAsset.kinds.map(k => (
               <button
                 key={k}
+                type="button"
+                aria-pressed={kind === k}
                 onClick={() => setKind(k)}
                 className={cn(
                   "relative px-2 py-0.5 text-[10px] rounded transition-colors",

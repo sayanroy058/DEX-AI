@@ -953,9 +953,9 @@ const Index = () => {
   const isOptionsMarket = market?.category === "options";
   const baseAsset = market?.base ?? symbol.split("-")[0] ?? "";
   const backendOptions = backendOptionsMarketFor(baseAsset);
-  // The selected, registered instrument owns the executable market. The
-  // browser filters (including favorites) never change the active ticket.
-  // A contradictory URL mode must not override the instrument either.
+  // The selected, registered instrument owns the executable market. Both
+  // Spot/Futures controls select an actual instrument; Favorites remains a
+  // mixed browsing filter. A contradictory URL mode cannot override the instrument.
   const selectedMarket = backendMarketFor(symbol);
   const tradeMode: MarketMode = selectedMarket?.market === "SPOT" ? "spot"
     : selectedMarket?.market === "FUTURES" ? "futures"
@@ -967,7 +967,25 @@ const Index = () => {
   const handleTradeModeChange = (mode: MarketMode) => {
     if (mode === "options") return;
     const next = registeredTradeSymbolFor(baseAsset, mode === "spot" ? "SPOT" : "FUTURES");
-    if (next) setSymbol(next);
+    if (!next) return; // Keep the ticket's same-asset availability guard.
+    setSymbol(next);
+    setMarketListKind(mode === "spot" ? "spot" : "perp");
+  };
+  const handleMarketListKindChange = (kind: MarketKind | "fav") => {
+    if (kind === "fav" || kind === "options") {
+      setMarketListKind(kind);
+      return;
+    }
+    const targetMarket = kind === "spot" ? "SPOT" : "FUTURES";
+    // This is the global market list: prefer the same asset, otherwise the
+    // first registered Crypto market of that kind (e.g. BI2X Spot from BTC-PERP).
+    // Never invent a sibling for a Futures-only asset.
+    const next = registeredTradeSymbolFor(baseAsset, targetMarket)
+      ?? markets.find(m => m.asset === "crypto" && m.category === kind
+        && backendMarketFor(m.symbol)?.market === targetMarket)?.symbol;
+    if (!next) return;
+    setSymbol(next);
+    setMarketListKind(kind);
   };
   const optionLayoutActive = isOptionsMarket && !!backendOptions;
   const [optionContracts, setOptionContracts] = useState<OptionChainEntry[]>([]);
@@ -1086,7 +1104,7 @@ const Index = () => {
             onToggleCollapse={() => setCollapsed(c => !c)}
             onComingSoonChange={setBrowsingComingSoon}
             kind={marketListKind}
-            onKindChange={setMarketListKind}
+            onKindChange={handleMarketListKindChange}
           />
         );
       case "chart":
@@ -1247,7 +1265,7 @@ const Index = () => {
                     onToggleCollapse={() => {}}
                     onComingSoonChange={setBrowsingComingSoon}
                     kind={marketListKind}
-                    onKindChange={setMarketListKind}
+                    onKindChange={handleMarketListKindChange}
                   />
                 </div>
               )}

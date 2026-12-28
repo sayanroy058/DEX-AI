@@ -80,8 +80,8 @@ export function backendMarketFor(frontendSymbol: string) {
   return REGISTERED[frontendSymbol] ?? null;
 }
 
-// Resolve a sibling instrument for the trade ticket; never guess an unregistered
-// symbol or change the active instrument when the user is only filtering a list.
+// Resolve a same-asset sibling for the Spot/Futures controls; never guess an
+// unregistered symbol. The global list can separately select a registered pair.
 export function registeredTradeSymbolFor(baseAsset: string, market: "SPOT" | "FUTURES"): string | undefined {
   return Object.keys(REGISTERED).find(displaySymbol =>
     REGISTERED[displaySymbol].market === market && displaySymbol.split("-")[0] === baseAsset
