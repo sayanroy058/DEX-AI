@@ -1241,8 +1241,8 @@ function TradeTicket({
             <AlertDialogDescription>
               {reduceOnly
                 ? (side === "buy" ? "This order can only reduce a short position." : "This order can only reduce a long position.")
-                : ("This " + leverage + "x market order may execute up to " + (slippageBps || "0") + " bps from the best available price.")}
-              {reduceOnly && (" Maximum slippage: " + (slippageBps || "0") + " bps.")}
+                : ("This " + leverage + "x market order may fill at available prices.")}
+              {reduceOnly && " Market orders may fill at available prices."}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

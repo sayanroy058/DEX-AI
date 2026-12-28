@@ -189,6 +189,32 @@ it.each([
   expect(place).toHaveBeenCalledWith(expect.objectContaining({ market: "FUTURES", side: submittedSide, reduceOnly: true }));
 });
 
+it.each([
+  ["buy", false, "Open Long 10x", "BUY", "This 10x market order may fill at available prices."],
+  ["buy", true, "Reduce Short", "BUY", "This order can only reduce a short position."],
+  ["sell", true, "Reduce Long", "SELL", "This order can only reduce a long position."],
+] as const)("keeps the Futures %s market confirmation neutral without changing the protection payload (reduce-only: %s)", async (side, reduceOnly, action, submittedSide, description) => {
+  render(ticket("BTC-PERP", 100, side));
+  await waitFor(() => expect(screen.getByRole("button", { name: side === "buy" ? "Open Long 10x" : "Open Short 10x" })).toBeEnabled());
+  if (reduceOnly) fireEvent.click(screen.getByRole("checkbox", { name: "Reduce only" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+  enter("Custom order size", "25");
+  click(action);
+  const dialog = await screen.findByRole("alertdialog");
+  expect(dialog).toHaveTextContent(reduceOnly ? "Confirm reduce-only market order" : "Confirm leveraged market order");
+  expect(dialog).toHaveTextContent(description);
+  expect(dialog).not.toHaveTextContent(/bps|slippage/i);
+  expect(place).not.toHaveBeenCalled();
+  click("Cancel");
+  expect(place).not.toHaveBeenCalled();
+  click(action);
+  click("Place order");
+  await waitFor(() => expect(place).toHaveBeenCalledTimes(1));
+  expect(place).toHaveBeenCalledWith(expect.objectContaining({ market: "FUTURES", side: submittedSide, type: "MARKET", slippageBps: 50 }));
+  if (reduceOnly) expect(place.mock.calls[0][0]).toHaveProperty("reduceOnly", true);
+  else expect(place.mock.calls[0][0]).not.toHaveProperty("reduceOnly");
+});
+
 const activeLock = (overrides: Record<string, unknown> = {}) => ({
   version: "isolated-test-v1", enabled: true, marginMode: "ISOLATED",
   reserveRate: "0.02", reserveBasis: "entry-notional",
