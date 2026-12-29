@@ -17,6 +17,7 @@ import { readTheme, type ThemeMode } from "@/lib/theme";
 // Splitting per route means a visitor only pays for the page they open;
 // React Router's own code-splitting guide recommends exactly this pattern.
 const Landing = lazy(() => import("./pages/Landing.tsx"));
+const Maintenance = lazy(() => import("./pages/Maintenance.tsx"));
 const Index = lazy(() => import("./pages/Index.tsx"));
 const Markets = lazy(() => import("./pages/Markets.tsx"));
 const PnL = lazy(() => import("./pages/PnL.tsx"));
@@ -146,7 +147,7 @@ const App = () => {
         <ReferralCodeCapture />
         <Suspense fallback={<RouteFallback />}>
         <Routes>
-          <Route path="/" element={<Landing />} />
+          <Route path="/" element={<Maintenance />} />
           <Route path="/trade" element={<Index />} />
           <Route path="/trading-bots" element={<TradingBots />} />
           {/* <Route path="/ai-agent" element={<AIAgent />} /> */}{/* AI Agent bot creation disabled */}
