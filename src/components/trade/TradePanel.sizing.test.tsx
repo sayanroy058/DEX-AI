@@ -50,6 +50,35 @@ beforeEach(() => {
   futures.quote.mockReset().mockImplementation(async (symbol: string) => quoteFor(symbol));
 });
 
+it.each([
+  ["BI2X-BI2XUSD", "buy", "Limit"],
+  ["BI2X-BI2XUSD", "buy", "Market"],
+  ["BI2X-PERP", "buy", "Limit"],
+  ["BI2X-PERP", "buy", "Market"],
+  ["BI2X-PERP", "sell", "Limit"],
+  ["BI2X-PERP", "sell", "Market"],
+] as const)("uses the simple TP/SL heading on %s %s %s while keeping protection optional", (symbol, side, orderType) => {
+  render(ticket(symbol, 100, side));
+  if (orderType === "Market") {
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Market" }), { button: 0, ctrlKey: false });
+    if (symbol === "BI2X-BI2XUSD") {
+      expect(screen.queryByText("TP/SL", { exact: true })).not.toBeInTheDocument();
+      fireEvent.change(screen.getByRole("combobox", { name: "Spot market buy mode" }), { target: { value: "fixed" } });
+    }
+  }
+  expect(screen.getByText("TP/SL", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText("TP/SL (optional)")).not.toBeInTheDocument();
+  const tp = screen.getByRole("checkbox", { name: "Enable take profit" });
+  const sl = screen.getByRole("checkbox", { name: "Enable stop loss" });
+  expect(tp).not.toBeChecked();
+  expect(sl).not.toBeChecked();
+  expect(screen.getByRole("textbox", { name: "Take profit price" })).toBeDisabled();
+  expect(screen.getByRole("textbox", { name: "Stop loss price" })).toBeDisabled();
+  fireEvent.click(tp);
+  expect(screen.getByRole("textbox", { name: "Take profit price" })).toBeEnabled();
+  expect(place).not.toHaveBeenCalled();
+});
+
 describe("executable order sizing", () => {
 
   it.each([0, 100])("sizes and submits at the typed limit even when the live quote is %s", async (price) => {
